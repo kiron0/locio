@@ -46,7 +46,8 @@ export type ExclusionReason =
   | "include-directory"
   | "exclude-name"
   | "include-name"
-  | "hidden";
+  | "hidden"
+  | "report-file";
 
 export interface ExclusionReport {
   total: number;

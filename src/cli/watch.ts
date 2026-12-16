@@ -79,6 +79,17 @@ export class WatchCache {
 
 let watchCache: WatchCache | null = null;
 
+const WATCH_IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
+const REPORT_FILE_PATTERN = /^LocIO-report\./;
+
+export function isIgnoredWatchPath(relativePath: string): boolean {
+  const segments = relativePath.split(/[\\/]+/);
+  if (segments.some((segment) => WATCH_IGNORED_DIRECTORIES.has(segment))) {
+    return true;
+  }
+  return REPORT_FILE_PATTERN.test(segments[segments.length - 1] ?? "");
+}
+
 function closeActiveWatchers(): void {
   if (watcher) {
     watcher.close();
@@ -111,7 +122,7 @@ export function collectWatchDirectories(rootDir: string): string[] {
     }
 
     for (const entry of entries) {
-      if (entry === ".git") {
+      if (WATCH_IGNORED_DIRECTORIES.has(entry)) {
         continue;
       }
 
@@ -142,7 +153,10 @@ export function collectWatchSnapshot(rootDir: string): Map<string, number> {
     const resolvedPath = path.resolve(entryPath);
     snapshot.set(resolvedPath, stats.mtimeMs);
 
-    if (!stats.isDirectory() || path.basename(resolvedPath) === ".git") {
+    if (
+      !stats.isDirectory() ||
+      WATCH_IGNORED_DIRECTORIES.has(path.basename(resolvedPath))
+    ) {
       return;
     }
 
@@ -266,7 +280,7 @@ function debouncedScan(
     clearTimeout(watchTimeout);
   }
 
-  if (filename) {
+  if (filename && changedFiles.size < 10000) {
     changedFiles.add(filename);
   }
 
@@ -323,14 +337,14 @@ function startFallbackWatching(
     if (changed.length === 0) {
       return;
     }
-    previousSnapshot = currentSnapshot;
 
     if (rateLimiter && !rateLimiter.shouldAllow()) {
       return;
     }
+    previousSnapshot = currentSnapshot;
 
     const interestingPath = changed.find(
-      (entryPath) => !entryPath.includes("LocIO-report."),
+      (entryPath) => !isIgnoredWatchPath(path.relative(dirPath, entryPath)),
     );
 
     if (!interestingPath) {
@@ -400,18 +414,11 @@ export async function startWatchMode(args: Args): Promise<void> {
       dirPath,
       { recursive: true },
       (_eventType: string, filename: string | null) => {
-        if (!filename) {
+        if (!filename || isIgnoredWatchPath(filename)) {
           return;
         }
 
         if (rateLimiter && !rateLimiter.shouldAllow()) {
-          return;
-        }
-
-        if (
-          args.export &&
-          path.basename(filename).startsWith("LocIO-report.")
-        ) {
           return;
         }
 

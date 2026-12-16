@@ -70,6 +70,7 @@ export class ProgressBar {
   private errors: number = 0;
   private currentFile: string = "";
   private lastUpdateTime: number;
+  private lastUpdateCount: number = 0;
   private filesPerSecond: number = 0;
 
   constructor(total: number) {
@@ -88,10 +89,11 @@ export class ProgressBar {
     const now = Date.now();
     const timeDelta = now - this.lastUpdateTime;
     if (timeDelta > 0) {
-      const filesDelta = current - (this.current - 1);
+      const filesDelta = current - this.lastUpdateCount;
       this.filesPerSecond = (filesDelta / timeDelta) * 1000;
+      this.lastUpdateTime = now;
+      this.lastUpdateCount = current;
     }
-    this.lastUpdateTime = now;
 
     this.render();
   }

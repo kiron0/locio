@@ -51,6 +51,8 @@ export function buildCsvOutput(summary: Summary, args: Args): string {
       if (args.code_vs_comments && codeLines > 0) {
         const ratio = ((commentLines || 0) / codeLines).toFixed(2);
         out += `,${ratio}`;
+      } else if (args.code_vs_comments) {
+        out += ",";
       }
       out += "\n";
     }

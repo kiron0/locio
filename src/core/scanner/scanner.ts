@@ -1,50 +1,66 @@
-import fastGlob from "fast-glob";
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import type { Args } from "../../cli/args.js";
 import { ProgressBar, ThrottledProgressBar } from "../../utils/progress.js";
-import { isPathSafe } from "../../utils/security.js";
-import {
-  FILE_CONSTANTS,
-  GLOB_CONSTANTS,
-  PERFORMANCE_CONSTANTS,
-} from "../constants.js";
+import { FILE_CONSTANTS, PERFORMANCE_CONSTANTS } from "../constants.js";
+import { clearProjectTypeCache } from "../detection/index.js";
 import { LineCounterError, isError } from "../errors.js";
 import { createFilterPatterns } from "../filter/index.js";
-import type { Summary } from "../types.js";
+import type { FileDetail, Summary } from "../types.js";
 import { createSummary } from "../types.js";
-import { FileContentCache, FileStatsCache } from "./scanner-cache.js";
+import { FileStatsCache } from "./scanner-cache.js";
+import { buildIgnoreInstanceWithoutGitignore } from "./scanner-ignore.js";
 import {
-  buildIgnoreInstance,
-  buildIgnoreInstanceWithoutGitignore,
-  clearGitignoreCache,
-} from "./scanner-ignore.js";
-import {
-  processFile,
   processFileWithErrorHandling,
   showProgressReport,
 } from "./scanner-processing.js";
-import {
-  clearExtensionCache,
-  createCommentStats,
-  createFileDetail,
-  normalizeExtension,
-  processFileStatistics,
-  updateSummaryWithFile,
-} from "./scanner-utils.js";
-import {
-  filterFilesForProcessing,
-  normalizeGlobEntries,
-  validateFileForProcessing,
-} from "./scanner-validation.js";
+import { clearExtensionCache } from "./scanner-utils.js";
+import { filterFilesForProcessing } from "./scanner-validation.js";
+import { walkFiles } from "./walker.js";
 
-function chunkArray<T>(array: T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < array.length; i += size) {
-    chunks.push(array.slice(i, i + size));
+async function runWithConcurrency<T>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let nextIndex = 0;
+  const runnerCount = Math.max(1, Math.min(concurrency, items.length));
+  const runners = Array.from({ length: runnerCount }, async () => {
+    while (nextIndex < items.length) {
+      const item = items[nextIndex++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
+
+function compareDetails(a: FileDetail, b: FileDetail): number {
+  if (a.directory !== b.directory) return a.directory < b.directory ? -1 : 1;
+  if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+  return 0;
+}
+
+function finalizeSummary(
+  summary: Summary,
+  args: Args,
+  processed: number,
+  errors: number,
+): Summary {
+  summary.details.sort(compareDetails);
+  if (args.rm_comments) {
+    return { ...summary, _commentsRemoved: processed, _errors: errors };
   }
-  return chunks;
+  summary._errors = errors;
+  return summary;
+}
+
+function getSingleFileMatchRoot(filePath: string): string | undefined {
+  const cwd = process.cwd();
+  const relative = path.relative(cwd, filePath);
+  if (relative === ".." || relative.startsWith(`..${path.sep}`)) {
+    return undefined;
+  }
+  return path.isAbsolute(relative) ? undefined : cwd;
 }
 
 export async function scanFile(
@@ -60,14 +76,7 @@ export async function scanFile(
 
   const filePath = path.resolve(args.directory);
   const baseDir = path.dirname(filePath);
-
-  if (!isPathSafe(filePath, baseDir)) {
-    return LineCounterError.io(
-      "Path traversal detected: file path is not safe",
-      undefined,
-      filePath,
-    );
-  }
+  patterns.match_root = getSingleFileMatchRoot(filePath);
 
   try {
     const fileStats = fs.statSync(filePath);
@@ -82,105 +91,24 @@ export async function scanFile(
         filePath,
       );
     }
-  } catch (e) {
+  } catch {
     return LineCounterError.fileNotFound(filePath);
+  } finally {
+    clearProjectTypeCache();
   }
 
-  const statsCache = new FileStatsCache();
-  const contentCache = new FileContentCache();
-
-  statsCache.get(filePath);
-
-  const { processed, errors } = await processFile(
+  const { processed, errors } = await processFileWithErrorHandling(
     filePath,
     args,
     summary,
     patterns,
     baseDir,
-    statsCache,
-    contentCache,
+    new FileStatsCache(),
   );
 
+  clearExtensionCache();
   showProgressReport(args, startTime, processed, errors);
-
-  if (processed === 0 && summary.total_files === 0) {
-    const revalidation = validateFileForProcessing(
-      filePath,
-      args,
-      patterns,
-      baseDir,
-      statsCache,
-      true,
-    );
-
-    if (!revalidation.shouldSkip) {
-      try {
-        const stats = fs.statSync(filePath);
-        if (stats.isFile()) {
-          const ext = normalizeExtension(filePath);
-          const size = stats.size;
-
-          if (!args.files_only) {
-            const statsResult = processFileStatistics(filePath, args);
-            if (!statsResult.error) {
-              const commentStats = createCommentStats(statsResult);
-              updateSummaryWithFile(
-                summary,
-                ext,
-                size,
-                statsResult.lines,
-                commentStats,
-              );
-
-              if (args.collect_details !== false) {
-                summary.details.push(
-                  createFileDetail(
-                    filePath,
-                    size,
-                    ext,
-                    statsResult.lines,
-                    statsResult.commentLines,
-                    statsResult.codeLines,
-                    statsResult.fullLineComments,
-                    statsResult.inlineComments,
-                    statsResult.blankLines,
-                  ),
-                );
-              }
-            }
-          } else {
-            updateSummaryWithFile(summary, ext, size, null, null);
-            if (args.collect_details !== false) {
-              summary.details.push(
-                createFileDetail(
-                  filePath,
-                  size,
-                  ext,
-                  null,
-                  null,
-                  null,
-                  null,
-                  null,
-                  null,
-                ),
-              );
-            }
-          }
-        }
-      } catch (e) {}
-    }
-  }
-
-  if (args.rm_comments) {
-    return {
-      ...summary,
-      _commentsRemoved: processed,
-      _errors: errors,
-    };
-  }
-
-  summary._errors = errors;
-  return summary;
+  return finalizeSummary(summary, args, processed, errors);
 }
 
 export async function scanDirectory(
@@ -191,148 +119,87 @@ export async function scanDirectory(
 
   const patterns = createFilterPatterns(args);
   if (isError(patterns)) {
+    clearProjectTypeCache();
     return patterns;
   }
 
-  const ig =
-    args.use_gitignore === false
-      ? buildIgnoreInstanceWithoutGitignore()
-      : buildIgnoreInstance(args.directory);
-  const statsCache = new FileStatsCache();
-  const contentCache = new FileContentCache();
+  const rootDir = path.resolve(args.directory);
+  patterns.match_root = rootDir;
 
-  const globPattern = GLOB_CONSTANTS.DEFAULT_PATTERN;
-  const options: {
-    cwd: string;
-    absolute: boolean;
-    onlyFiles: boolean;
-    ignore: string[];
-    dot: boolean;
-    followSymbolicLinks: boolean;
-  } = {
-    cwd: args.directory,
-    absolute: true,
-    onlyFiles: true,
-    ignore: [],
-    dot: !args.no_hidden,
-    followSymbolicLinks: args.follow_links,
-  };
+  const ig = buildIgnoreInstanceWithoutGitignore();
+  const statsCache = new FileStatsCache();
 
   let processed = 0;
   let errors = 0;
   let progressBar: ProgressBar | null = null;
   let throttledProgressBar: ThrottledProgressBar | null = null;
-  let filesChecked = 0;
 
   try {
-    const entries = await fastGlob(globPattern, options);
-    const files = normalizeGlobEntries(entries);
-
-    if (args.show_progress && !args.quiet) {
-      progressBar = new ProgressBar(files.length);
-
-      throttledProgressBar = new ThrottledProgressBar(progressBar);
-    }
+    const files = walkFiles({
+      root: rootDir,
+      ignore: ig,
+      useGitignore: args.use_gitignore !== false,
+      includeHidden: !args.no_hidden,
+      followLinks: args.follow_links,
+      maxDepth: args.max_depth,
+      prunableDirs: patterns.prunable_dirs,
+      prune: !args.explain,
+    });
 
     const filesToProcess = filterFilesForProcessing(
       files,
       args,
       patterns,
-      args.directory,
+      rootDir,
       statsCache,
       ig,
       summary,
     );
 
-    const concurrency = Math.min(
-      os.cpus().length,
+    if (args.show_progress && !args.quiet && filesToProcess.length > 0) {
+      progressBar = new ProgressBar(filesToProcess.length);
+      throttledProgressBar = new ThrottledProgressBar(progressBar);
+    }
+
+    let filesChecked = 0;
+    await runWithConcurrency(
+      filesToProcess,
       PERFORMANCE_CONSTANTS.MAX_CONCURRENT_FILE_OPERATIONS,
-    );
-    const batches = chunkArray(filesToProcess, concurrency);
-
-    for (const batch of batches) {
-      const results = await Promise.allSettled(
-        batch.map((filePath) =>
-          processFileWithErrorHandling(
-            filePath,
-            args,
-            summary,
-            patterns,
-            args.directory,
-            statsCache,
-            contentCache,
-          ),
-        ),
-      );
-
-      for (let i = 0; i < results.length; i++) {
-        const result = results[i];
-        const filePath = batch[i];
+      async ({ filePath, validation }) => {
+        const result = await processFileWithErrorHandling(
+          filePath,
+          args,
+          summary,
+          patterns,
+          rootDir,
+          statsCache,
+          validation,
+        );
+        processed += result.processed;
+        errors += result.errors;
         filesChecked++;
+        throttledProgressBar?.update(
+          filesChecked,
+          errors,
+          path.relative(rootDir, filePath),
+        );
+      },
+    );
 
-        const relativePath = path.relative(args.directory, filePath);
-
-        if (throttledProgressBar) {
-          throttledProgressBar.update(filesChecked, errors, relativePath);
-        } else if (progressBar) {
-          if (
-            filesChecked % PERFORMANCE_CONSTANTS.PROGRESS_UPDATE_INTERVAL ===
-              0 ||
-            filesChecked === filesToProcess.length
-          ) {
-            progressBar.update(filesChecked, errors, relativePath);
-          }
-        }
-
-        if (result.status === "fulfilled") {
-          const fileResult = result.value;
-          processed += fileResult.processed;
-          errors += fileResult.errors;
-        } else {
-          errors++;
-          if (!args.quiet) {
-            console.error(`Failed to process ${filePath}: ${result.reason}`);
-          }
-        }
-      }
-    }
-
-    if (throttledProgressBar) {
-      throttledProgressBar.finish();
-    } else if (progressBar) {
-      progressBar.finish();
-    }
-
-    statsCache.clear();
-    contentCache.clear();
-    clearExtensionCache();
-    clearGitignoreCache();
-
-    if (args.export && summary.details.length > 10000) {
-    }
+    throttledProgressBar?.finish();
   } catch (e) {
-    if (throttledProgressBar) {
-      throttledProgressBar.finish();
-    } else if (progressBar) {
-      progressBar.finish();
-    }
+    throttledProgressBar?.finish();
     return LineCounterError.io(
       `Failed to scan directory: ${e instanceof Error ? e.message : String(e)}`,
       e instanceof Error ? e : undefined,
       args.directory,
     );
+  } finally {
+    statsCache.clear();
+    clearExtensionCache();
+    clearProjectTypeCache();
   }
 
   showProgressReport(args, startTime, processed, errors);
-
-  if (args.rm_comments) {
-    return {
-      ...summary,
-      _commentsRemoved: processed,
-      _errors: errors,
-    };
-  }
-
-  summary._errors = errors;
-  return summary;
+  return finalizeSummary(summary, args, processed, errors);
 }

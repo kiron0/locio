@@ -14,13 +14,12 @@ export function getPackageVersion(): string {
     const possiblePaths = [
       path.join(currentDirectory, "../package.json"),
       path.join(currentDirectory, "../../package.json"),
-      path.join(process.cwd(), "package.json"),
     ];
 
     for (const pkgPath of possiblePaths) {
       try {
         const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
-        if (pkg.version) {
+        if (pkg.name === "locio" && typeof pkg.version === "string") {
           return pkg.version;
         }
       } catch {

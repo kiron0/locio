@@ -107,7 +107,7 @@ export function loadConfig(startDir: string): Partial<Args> | null {
       const filePath = path.join(dir, filename);
       const config = readJsonFile(filePath);
       if (config) {
-        return mapConfigToArgs(config);
+        return mapConfigToArgs(config, filePath);
       }
     }
 
@@ -115,13 +115,17 @@ export function loadConfig(startDir: string): Partial<Args> | null {
     const pkg = readJsonFile(pkgPath);
     if (pkg && typeof pkg === "object" && "locio" in pkg) {
       const locioConfig = (pkg as Record<string, unknown>)["locio"];
-      if (locioConfig && typeof locioConfig === "object") {
-        return mapConfigToArgs(locioConfig as LocIOConfig);
+      if (
+        locioConfig &&
+        typeof locioConfig === "object" &&
+        !Array.isArray(locioConfig)
+      ) {
+        return mapConfigToArgs(locioConfig as LocIOConfig, pkgPath);
       }
     }
 
     const parentDir = path.dirname(dir);
-    if (parentDir === dir || parentDir === root) {
+    if (parentDir === dir || dir === root) {
       break;
     }
     dir = parentDir;
@@ -130,9 +134,14 @@ export function loadConfig(startDir: string): Partial<Args> | null {
   return null;
 }
 
+const MAX_CONFIG_FILE_BYTES = 1024 * 1024;
+
 function readJsonFile(filePath: string): Record<string, unknown> | null {
   try {
-    if (!fs.existsSync(filePath)) return null;
+    const stats = fs.statSync(filePath, { throwIfNoEntry: false });
+    if (!stats || !stats.isFile() || stats.size > MAX_CONFIG_FILE_BYTES) {
+      return null;
+    }
     const content = fs.readFileSync(filePath, "utf-8");
     const parsed = JSON.parse(content);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -144,7 +153,15 @@ function readJsonFile(filePath: string): Record<string, unknown> | null {
   }
 }
 
-function mapConfigToArgs(config: LocIOConfig): Partial<Args> {
+function isContainedRelativePath(value: string): boolean {
+  if (!value || value.includes("\0") || path.isAbsolute(value)) return false;
+  return !value.split(/[\\/]+/).includes("..");
+}
+
+function mapConfigToArgs(
+  config: LocIOConfig,
+  sourcePath?: string,
+): Partial<Args> {
   const args: Partial<Args> = {};
   const isStringArray = (value: unknown): value is string[] =>
     Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -179,8 +196,15 @@ function mapConfigToArgs(config: LocIOConfig): Partial<Args> {
   if (typeof config.ignore_case === "boolean")
     args.ignore_case = config.ignore_case;
   if (typeof config.quiet === "boolean") args.quiet = config.quiet;
-  if (typeof config.export_path === "string")
-    args.export_path = config.export_path;
+  if (typeof config.export_path === "string") {
+    if (isContainedRelativePath(config.export_path)) {
+      args.export_path = config.export_path;
+    } else {
+      process.stderr.write(
+        `Ignoring export_path "${config.export_path}" from ${sourcePath ?? "config"}: configuration files may only use relative paths inside the project. Pass --export-path to write elsewhere.\n`,
+      );
+    }
+  }
   if (typeof config.watch === "boolean") args.watch = config.watch;
   if (isNonNegativeInteger(config.watch_debounce))
     args.watch_debounce = config.watch_debounce;
@@ -193,7 +217,6 @@ function mapConfigToArgs(config: LocIOConfig): Partial<Args> {
     args.duplicates = config.duplicates;
   if (typeof config.workspaces === "boolean")
     args.workspaces = config.workspaces;
-  if (typeof config.dry_run === "boolean") args.dry_run = config.dry_run;
   if (typeof config.explain === "boolean") args.explain = config.explain;
   if (typeof config.no_gitignore === "boolean")
     args.use_gitignore = !config.no_gitignore;

@@ -51,19 +51,6 @@ export function recordFileExclusion(
   }
 }
 
-export function normalizeGlobEntries(entries: (string | object)[]): string[] {
-  return entries.map((entry) => {
-    if (typeof entry === "string") {
-      return entry;
-    }
-
-    if (typeof entry === "object" && entry !== null && "path" in entry) {
-      return String((entry as { path: string }).path);
-    }
-    return String(entry);
-  });
-}
-
 export function validateFileForProcessing(
   filePath: string,
   args: Args,
@@ -107,6 +94,11 @@ export function validateFileForProcessing(
   };
 }
 
+export interface FileToProcess {
+  filePath: string;
+  validation: FileValidationResult;
+}
+
 export function filterFilesForProcessing(
   files: string[],
   args: Args,
@@ -115,8 +107,8 @@ export function filterFilesForProcessing(
   statsCache: FileStatsCache,
   ignoreInstance: ignore.Ignore,
   summary?: Summary,
-): string[] {
-  const filesToProcess: string[] = [];
+): FileToProcess[] {
+  const filesToProcess: FileToProcess[] = [];
 
   for (const filePath of files) {
     const relativePath = path.relative(baseDir, filePath).replace(/\\/g, "/");
@@ -146,12 +138,11 @@ export function filterFilesForProcessing(
       continue;
     }
 
-    const { stats } = validation;
-    if (!stats) {
+    if (!validation.stats) {
       continue;
     }
 
-    filesToProcess.push(filePath);
+    filesToProcess.push({ filePath, validation });
   }
 
   return filesToProcess;

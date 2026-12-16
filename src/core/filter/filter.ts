@@ -23,6 +23,79 @@ const DEFAULT_COMMENT_IGNORED_EXTENSIONS = new Set(
   DEFAULT_RM_COMMENTS_IGNORED_EXTENSIONS.map((ext) => ext.toLowerCase()),
 );
 
+const REPORT_FILE_NAME = /^LocIO-report\.(?:txt|json|csv|tsv|md|html)$/;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function globToRegExpSource(glob: string): string {
+  let source = "";
+  for (const char of glob) {
+    if (char === "*") source += ".*";
+    else if (char === "?") source += ".";
+    else source += escapeRegExp(char);
+  }
+  return `^${source}$`;
+}
+
+function compilePattern(pattern: string, ignoreCase: boolean): RegExp {
+  const flags = ignoreCase ? "i" : undefined;
+  try {
+    return new RegExp(pattern, flags);
+  } catch (error) {
+    if (/[*?]/.test(pattern)) {
+      try {
+        return new RegExp(globToRegExpSource(pattern), flags);
+      } catch {}
+    }
+    throw LineCounterError.invalidRegex(
+      pattern,
+      error instanceof Error ? error : undefined,
+    );
+  }
+}
+
+function compileSegmentPattern(pattern: string, ignoreCase: boolean): RegExp {
+  return new RegExp(
+    `(?:^|/)(?:${pattern})(?:/|$)`,
+    ignoreCase ? "i" : undefined,
+  );
+}
+
+function compileExactPattern(pattern: string, ignoreCase: boolean): RegExp {
+  return new RegExp(`^(?:${pattern})$`, ignoreCase ? "i" : undefined);
+}
+
+function combinePatterns(
+  patterns: RegExp[],
+  ignoreCase: boolean,
+): RegExp | null {
+  if (patterns.length === 0) return null;
+  return new RegExp(
+    patterns.map((pattern) => `(?:${pattern.source})`).join("|"),
+    ignoreCase ? "i" : undefined,
+  );
+}
+
+function toPosixPath(value: string): string {
+  return value.replace(/\\/g, "/");
+}
+
+export function getMatchDirectory(
+  filePath: string,
+  matchRoot: string | undefined,
+): string {
+  const parentDir = path.dirname(filePath);
+  if (!matchRoot) return toPosixPath(parentDir);
+
+  const relative = path.relative(matchRoot, parentDir);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    return toPosixPath(parentDir);
+  }
+  return toPosixPath(relative);
+}
+
 export interface FilterPatterns {
   exclude_patterns: RegExp[];
   exclude_extensions: string[];
@@ -41,6 +114,8 @@ export interface FilterPatterns {
   combined_exclude_names?: RegExp | null;
   max_size_bytes?: number;
   min_size_bytes?: number;
+  prunable_dirs?: RegExp | null;
+  match_root?: string;
   ignored_comment_extensions_set: Set<string>;
   rm_comment_extensions_set?: Set<string>;
   rm_comments_all_files: boolean;
@@ -71,16 +146,10 @@ export function createFilterPatterns(
     const detectedProjectType = detectProjectType(args.directory);
     const projectExcludes = getProjectExcludes(detectedProjectType);
 
-    const exclude_patterns: RegExp[] = args.exclude_patterns.map((p) => {
-      try {
-        return new RegExp(p, args.ignore_case ? "i" : undefined);
-      } catch (e) {
-        throw LineCounterError.invalidRegex(
-          p,
-          e instanceof Error ? e : undefined,
-        );
-      }
-    });
+    const ignoreCase = args.ignore_case;
+    const exclude_patterns: RegExp[] = args.exclude_patterns.map((p) =>
+      compilePattern(p, ignoreCase),
+    );
 
     const exclude_extensions: string[] = [
       ...args.exclude_extensions.map((e) => e.replace(/^\./, "").toLowerCase()),
@@ -95,53 +164,36 @@ export function createFilterPatterns(
     );
     const includeExtensionsSet = new Set(include_extensions);
 
-    const exclude_dirs_patterns: string[] = [
-      ...args.exclude_dirs,
-      ...projectExcludes.exclude_dirs,
+    const projectExcludeDirs = projectExcludes.exclude_dirs.map((p) =>
+      compileSegmentPattern(p, ignoreCase),
+    );
+    const exclude_dirs: RegExp[] = [
+      ...args.exclude_dirs.map((p) => compilePattern(p, ignoreCase)),
+      ...projectExcludeDirs,
     ];
-    const exclude_dirs: RegExp[] = exclude_dirs_patterns.map((p) => {
-      return new RegExp(p, args.ignore_case ? "i" : undefined);
-    });
 
-    const include_dirs: RegExp[] = args.include_dirs.map((p) => {
-      return new RegExp(p, args.ignore_case ? "i" : undefined);
-    });
+    const include_dirs: RegExp[] = args.include_dirs.map((p) =>
+      compilePattern(p, ignoreCase),
+    );
 
-    const exclude_names_patterns: string[] = [
-      ...args.exclude_names,
-      ...projectExcludes.exclude_names,
+    const exclude_names: RegExp[] = [
+      ...args.exclude_names.map((p) => compilePattern(p, ignoreCase)),
+      ...projectExcludes.exclude_names.map((p) =>
+        compileExactPattern(p, ignoreCase),
+      ),
     ];
-    const exclude_names: RegExp[] = exclude_names_patterns.map((p) => {
-      return new RegExp(p, args.ignore_case ? "i" : undefined);
-    });
 
-    const include_names: RegExp[] = args.include_names.map((p) => {
-      return new RegExp(p, args.ignore_case ? "i" : undefined);
-    });
+    const include_names: RegExp[] = args.include_names.map((p) =>
+      compilePattern(p, ignoreCase),
+    );
 
-    const combinedExcludePatterns =
-      exclude_patterns.length > 0
-        ? new RegExp(
-            exclude_patterns.map((p) => `(?:${p.source})`).join("|"),
-            args.ignore_case ? "i" : undefined,
-          )
-        : null;
-
-    const combinedExcludeDirs =
-      exclude_dirs.length > 0
-        ? new RegExp(
-            exclude_dirs.map((p) => `(?:${p.source})`).join("|"),
-            args.ignore_case ? "i" : undefined,
-          )
-        : null;
-
-    const combinedExcludeNames =
-      exclude_names.length > 0
-        ? new RegExp(
-            exclude_names.map((p) => `(?:${p.source})`).join("|"),
-            args.ignore_case ? "i" : undefined,
-          )
-        : null;
+    const combinedExcludePatterns = combinePatterns(
+      exclude_patterns,
+      ignoreCase,
+    );
+    const combinedExcludeDirs = combinePatterns(exclude_dirs, ignoreCase);
+    const combinedExcludeNames = combinePatterns(exclude_names, ignoreCase);
+    const prunableDirs = combinePatterns(projectExcludeDirs, ignoreCase);
 
     const rmCommentsAllFiles = args.rm_comments === true;
     const rmCommentExtensionsSet =
@@ -168,6 +220,7 @@ export function createFilterPatterns(
       combined_exclude_patterns: combinedExcludePatterns,
       combined_exclude_dirs: combinedExcludeDirs,
       combined_exclude_names: combinedExcludeNames,
+      prunable_dirs: prunableDirs,
       max_size_bytes: maxSizeBytes,
       min_size_bytes: minSizeBytes,
       ignored_comment_extensions_set: DEFAULT_COMMENT_IGNORED_EXTENSIONS,
@@ -201,6 +254,10 @@ export function getFileExclusionReason(
 ): ExclusionReason | null {
   const pathStr = filePath;
   const fileName = path.basename(filePath);
+
+  if (REPORT_FILE_NAME.test(fileName)) {
+    return "report-file";
+  }
 
   if (patterns.combined_exclude_patterns) {
     if (patterns.combined_exclude_patterns.test(pathStr)) {
@@ -255,7 +312,7 @@ export function getFileExclusionReason(
     return "include-extension";
   }
 
-  const parentDir = path.dirname(filePath);
+  const parentDir = getMatchDirectory(filePath, patterns.match_root);
 
   if (patterns.combined_exclude_dirs) {
     if (patterns.combined_exclude_dirs.test(parentDir)) {

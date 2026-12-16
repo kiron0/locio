@@ -4,7 +4,8 @@ import { removeCommentsFromFile } from "../../utils/formatting/index.js";
 import { ErrorCode, LineCounterError } from "../errors.js";
 import type { FilterPatterns } from "../filter/index.js";
 import type { Summary } from "../types.js";
-import type { FileContentCache, FileStatsCache } from "./scanner-cache.js";
+import * as fs from "fs";
+import type { FileStatsCache } from "./scanner-cache.js";
 import {
   createCommentStats,
   createFileDetail,
@@ -16,7 +17,38 @@ import {
 import {
   recordFileExclusion,
   validateFileForProcessing,
+  type FileValidationResult,
 } from "./scanner-validation.js";
+
+async function readTextFile(filePath: string): Promise<string | null> {
+  try {
+    return await fs.promises.readFile(filePath, "utf-8");
+  } catch {
+    return null;
+  }
+}
+
+function reportCommentRemovalSkip(
+  args: Args,
+  baseDir: string,
+  filePath: string,
+  skipped: string | undefined,
+): void {
+  if (args.quiet || !skipped) return;
+  if (skipped === "unsupported-language" && args.rm_comments === true) return;
+
+  const reasons: Record<string, string> = {
+    "unsupported-language":
+      "comment removal is not supported for this file type",
+    "not-text": "file is not text",
+    "not-utf8": "file is not valid UTF-8",
+    symlink: "file is a symbolic link",
+    hardlink: "file has multiple hard links",
+  };
+  console.error(
+    `- Skipped ${path.relative(baseDir, filePath) || path.basename(filePath)}: ${reasons[skipped] ?? skipped}`,
+  );
+}
 
 function shouldProcessCommentRemoval(
   fileExt: string,
@@ -40,7 +72,7 @@ export async function processFileWithErrorHandling(
   patterns: FilterPatterns,
   baseDir: string,
   statsCache: FileStatsCache,
-  contentCache: FileContentCache,
+  prevalidated?: FileValidationResult,
 ): Promise<{ processed: number; errors: number }> {
   try {
     return await processFile(
@@ -50,7 +82,7 @@ export async function processFileWithErrorHandling(
       patterns,
       baseDir,
       statsCache,
-      contentCache,
+      prevalidated,
     );
   } catch (error) {
     if (error instanceof Error) {
@@ -80,19 +112,21 @@ export async function processFile(
   patterns: FilterPatterns,
   baseDir: string,
   statsCache: FileStatsCache,
-  contentCache: FileContentCache,
+  prevalidated?: FileValidationResult,
 ): Promise<{ processed: number; errors: number }> {
   let processed = 0;
   let errors = 0;
 
-  const validation = validateFileForProcessing(
-    filePath,
-    args,
-    patterns,
-    baseDir,
-    statsCache,
-    true,
-  );
+  const validation =
+    prevalidated ??
+    validateFileForProcessing(
+      filePath,
+      args,
+      patterns,
+      baseDir,
+      statsCache,
+      true,
+    );
 
   if (validation.shouldSkip) {
     if (validation.reason) {
@@ -112,6 +146,7 @@ export async function processFile(
 
     if (shouldProcess) {
       const result = removeCommentsFromFile(filePath, args.dry_run);
+      reportCommentRemovalSkip(args, baseDir, filePath, result.skipped);
       if (result.success) {
         if (result.commentsFound) {
           if (!args.quiet) {
@@ -156,7 +191,7 @@ export async function processFile(
   } | null = null;
 
   if (!args.files_only) {
-    const content = await contentCache.get(filePath);
+    const content = await readTextFile(filePath);
     let statsResult;
 
     if (content !== null) {

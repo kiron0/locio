@@ -3,14 +3,14 @@ import * as path from "path";
 import type { Args } from "../../cli/args.js";
 import { OutputFormat } from "../../cli/args.js";
 import { validateExportPath } from "../../utils/security.js";
-import type { Summary } from "../types.js";
+import type { DuplicateGroup, Summary } from "../types.js";
 import { buildCsvOutput } from "./export-csv.js";
 import { buildHtmlOutput } from "./export-html.js";
 import { buildHumanReport, humanReport } from "./export-human.js";
 import { buildJsonOutput } from "./export-json.js";
 import { buildMarkdownOutput } from "./export-markdown.js";
 import { buildTsvOutput } from "./export-tsv.js";
-import { formatProjectType } from "./export-utils.js";
+import { formatProjectType, toReportPath } from "./export-utils.js";
 
 export { formatProjectType };
 
@@ -63,6 +63,61 @@ export function buildContentForFormat(
   }
 }
 
+function writeReportAtomically(finalPath: string, content: string): void {
+  try {
+    if (fs.lstatSync(finalPath).isSymbolicLink()) {
+      throw new Error(`Refusing to overwrite symbolic link at ${finalPath}`);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw error;
+    }
+  }
+
+  const tempPath = path.join(
+    path.dirname(finalPath),
+    `.${path.basename(finalPath)}.${process.pid}-${Date.now()}.tmp`,
+  );
+  try {
+    fs.writeFileSync(tempPath, content, { encoding: "utf-8", flag: "wx" });
+    fs.renameSync(tempPath, finalPath);
+  } catch (error) {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {}
+    throw error;
+  }
+}
+
+function ensureReportDirectory(targetDir: string, isDefault: boolean): void {
+  fs.mkdirSync(targetDir, { recursive: true });
+  if (isDefault && fs.lstatSync(targetDir).isSymbolicLink()) {
+    throw new Error(
+      `Refusing to write reports through symbolic link ${targetDir}; use --export-path to choose a directory`,
+    );
+  }
+}
+
+function toReportSummary(summary: Summary): Summary {
+  const relativizeGroup = (group: DuplicateGroup): DuplicateGroup => ({
+    ...group,
+    files: group.files.map((file) => ({
+      ...file,
+      directory: toReportPath(file.directory),
+      fullPath: toReportPath(file.fullPath),
+    })),
+  });
+
+  return {
+    ...summary,
+    details: summary.details.map((detail) => ({
+      ...detail,
+      directory: toReportPath(detail.directory),
+    })),
+    duplicate_groups: summary.duplicate_groups?.map(relativizeGroup),
+  };
+}
+
 function generateFilename(format: OutputFormat): string {
   const ext = getFormatExtension(format);
   return `LocIO-report.${ext}`;
@@ -83,6 +138,7 @@ function writeReportFile(summary: Summary, args: Args): number {
     let finalPath: string = filename;
     try {
       let targetDir: string;
+      let isDefaultDir = false;
 
       if (args.export_path) {
         try {
@@ -102,13 +158,11 @@ function writeReportFile(summary: Summary, args: Args): number {
       } else {
         targetDir = path.join(exportBaseDir, "reports");
         finalPath = path.join(targetDir, filename);
+        isDefaultDir = true;
       }
 
-      if (targetDir && targetDir !== "." && targetDir !== filename) {
-        fs.mkdirSync(targetDir, { recursive: true });
-      }
-
-      fs.writeFileSync(finalPath, content, "utf-8");
+      ensureReportDirectory(targetDir, isDefaultDir);
+      writeReportAtomically(finalPath, content);
       if (!args.quiet) {
         const message = `Report written to ${finalPath}`;
         if (args.stdout !== undefined) {
@@ -160,7 +214,8 @@ function writeReportFile(summary: Summary, args: Args): number {
   return errors;
 }
 
-export function exportReport(summary: Summary, args: Args): number {
+export function exportReport(rawSummary: Summary, args: Args): number {
+  const summary = toReportSummary(rawSummary);
   let handled = false;
   let errors = 0;
 
