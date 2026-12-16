@@ -1,4 +1,5 @@
 export {
+  clearProjectTypeCache,
   detectProjectType,
   getProjectExcludes,
   ProjectType,

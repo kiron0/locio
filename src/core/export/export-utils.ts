@@ -122,6 +122,19 @@ export function groupFilesByDirectory(
   return byDir;
 }
 
+export function toReportPath(absolutePath: string): string {
+  if (!path.isAbsolute(absolutePath)) return absolutePath;
+  const relative = path.relative(process.cwd(), absolutePath);
+  if (
+    relative === ".." ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    return absolutePath;
+  }
+  return relative || ".";
+}
+
 export function isSingleFile(args: Args): boolean {
   if (isMultiTargetScan(args)) {
     return false;
@@ -143,7 +156,7 @@ export function isMultiTargetScan(
 
 export function displayDirectory(args: Args): string {
   if (isMultiTargetScan(args)) {
-    return args.directories.join(", ");
+    return args.directories.map(toReportPath).join(", ");
   }
 
   const dir = args.directory;
@@ -153,7 +166,8 @@ export function displayDirectory(args: Args): string {
       return path.basename(dir);
     }
   } catch {}
-  return dir === "." ? "current" : dir;
+  const display = toReportPath(dir);
+  return display === "." ? "current" : display;
 }
 
 export function formatProjectType(projectType: ProjectType): string {

@@ -2,208 +2,90 @@ import * as fs from "fs";
 import ignore from "ignore";
 import * as path from "path";
 
-class GitignoreCache {
-  private cache = new Map<
-    string,
-    {
-      instance: ignore.Ignore;
-      gitignorePaths: Array<{ path: string; mtime: number }>;
-    }
-  >();
-
-  private getGitignorePaths(
-    dirPath: string,
-    baseDir: string,
-  ): Array<{ path: string; mtime: number }> {
-    const gitignorePaths: Array<{ path: string; mtime: number }> = [];
-
-    function collectGitignoreFiles(currentDir: string, baseDir: string) {
-      const gitignorePath = path.join(currentDir, ".gitignore");
-      try {
-        if (
-          fs.existsSync(gitignorePath) &&
-          fs.statSync(gitignorePath).isFile()
-        ) {
-          const stats = fs.statSync(gitignorePath);
-          gitignorePaths.push({ path: gitignorePath, mtime: stats.mtimeMs });
-        }
-      } catch {}
-
-      try {
-        const entries = fs.readdirSync(currentDir);
-        for (const entry of entries) {
-          const entryPath = path.join(currentDir, entry);
-          try {
-            if (fs.lstatSync(entryPath).isDirectory() && entry !== ".git") {
-              collectGitignoreFiles(entryPath, baseDir);
-            }
-          } catch {}
-        }
-      } catch {}
-    }
-
-    collectGitignoreFiles(dirPath, baseDir);
-    return gitignorePaths;
-  }
-
-  private isCacheValid(
-    dirPath: string,
-    cached: {
-      instance: ignore.Ignore;
-      gitignorePaths: Array<{ path: string; mtime: number }>;
-    },
-  ): boolean {
-    const currentPaths = this.getGitignorePaths(dirPath, dirPath);
-
-    if (currentPaths.length !== cached.gitignorePaths.length) {
-      return false;
-    }
-
-    for (const currentPath of currentPaths) {
-      const cachedPath = cached.gitignorePaths.find(
-        (p) => p.path === currentPath.path,
-      );
-      if (!cachedPath) {
-        return false;
-      }
-
-      if (currentPath.mtime !== cachedPath.mtime) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  buildIgnoreInstance(dirPath: string): ignore.Ignore {
-    const cached = this.cache.get(dirPath);
-    if (cached && this.isCacheValid(dirPath, cached)) {
-      return cached.instance;
-    }
-
-    const ig = ignore();
-    ig.add(".git");
-    ig.add(".gitignore");
-    ig.add(".lcignore");
-
-    const gitignorePaths: Array<{ path: string; mtime: number }> = [];
-
-    function addGitignorePatterns(
-      gitignoreDir: string,
-      baseDir: string,
-      content: string,
-    ): void {
-      const relativeDir = path.relative(baseDir, gitignoreDir) || ".";
-      const relativeDirNormalized =
-        relativeDir === "." ? "" : relativeDir.replace(/\\/g, "/") + "/";
-
-      const lines = content.split("\n");
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#")) continue;
-
-        const normalizedRule = trimmed.replace(/\\/g, "/");
-
-        if (relativeDir === ".") {
-          ig.add(normalizedRule);
-        } else {
-          if (normalizedRule.startsWith("!")) {
-            const negatedRule = normalizedRule.slice(1);
-            if (negatedRule.startsWith("/")) {
-              ig.add(
-                "!" +
-                  (relativeDirNormalized + negatedRule.slice(1)).replace(
-                    /\/+/g,
-                    "/",
-                  ),
-              );
-            } else {
-              ig.add(
-                "!" +
-                  (relativeDirNormalized + negatedRule).replace(/\/+/g, "/"),
-              );
-            }
-          } else if (normalizedRule.startsWith("/")) {
-            const rootRelativePattern = normalizedRule.slice(1);
-            ig.add(
-              (relativeDirNormalized + rootRelativePattern).replace(
-                /\/+/g,
-                "/",
-              ),
-            );
-          } else if (normalizedRule.includes("**")) {
-            ig.add(normalizedRule);
-            if (relativeDirNormalized) {
-              ig.add(
-                (relativeDirNormalized + normalizedRule).replace(/\/+/g, "/"),
-              );
-            }
-          } else {
-            const scopedPattern = (
-              relativeDirNormalized + normalizedRule
-            ).replace(/\/+/g, "/");
-            ig.add(scopedPattern);
-          }
-        }
-      }
-    }
-
-    function readGitignoreFiles(currentDir: string, baseDir: string): void {
-      const gitignorePath = path.join(currentDir, ".gitignore");
-      try {
-        if (
-          fs.existsSync(gitignorePath) &&
-          fs.statSync(gitignorePath).isFile()
-        ) {
-          const stats = fs.statSync(gitignorePath);
-          gitignorePaths.push({ path: gitignorePath, mtime: stats.mtimeMs });
-          const content = fs.readFileSync(gitignorePath, "utf-8");
-          addGitignorePatterns(currentDir, baseDir, content);
-        }
-      } catch {}
-
-      try {
-        const entries = fs.readdirSync(currentDir);
-        for (const entry of entries) {
-          const entryPath = path.join(currentDir, entry);
-          try {
-            if (fs.lstatSync(entryPath).isDirectory() && entry !== ".git") {
-              readGitignoreFiles(entryPath, baseDir);
-            }
-          } catch {}
-        }
-      } catch {}
-    }
-
-    readGitignoreFiles(dirPath, dirPath);
-
-    this.cache.set(dirPath, {
-      instance: ig,
-      gitignorePaths: gitignorePaths,
-    });
-
-    return ig;
-  }
-
-  clearCache(): void {
-    this.cache.clear();
-  }
-}
-
-const gitignoreCache = new GitignoreCache();
-
-export function buildIgnoreInstance(dirPath: string): ignore.Ignore {
-  return gitignoreCache.buildIgnoreInstance(dirPath);
-}
+const BASE_RULES = [".git", ".gitignore", ".lcignore"];
 
 export function buildIgnoreInstanceWithoutGitignore(): ignore.Ignore {
-  const ig = ignore();
-  ig.add(".git");
-  ig.add(".gitignore");
-  ig.add(".lcignore");
-  return ig;
+  return ignore().add(BASE_RULES);
 }
 
-export function clearGitignoreCache(): void {
-  gitignoreCache.clearCache();
+export function scopeGitignoreRule(
+  rawRule: string,
+  relativeDir: string,
+): string | null {
+  const rule = rawRule.trim();
+  if (!rule || rule.startsWith("#")) return null;
+
+  const negated = rule.startsWith("!");
+  const pattern = (negated ? rule.slice(1) : rule).replace(/\\/g, "/");
+  if (!pattern) return null;
+
+  if (!relativeDir) {
+    return (negated ? "!" : "") + pattern;
+  }
+
+  const directoryOnly = pattern.endsWith("/");
+  let body = directoryOnly ? pattern.slice(0, -1) : pattern;
+  let anchored = body.includes("/");
+  if (body.startsWith("/")) {
+    body = body.slice(1);
+    anchored = true;
+  }
+  if (!body) return null;
+
+  const scoped = `${relativeDir}/${anchored ? "" : "**/"}${body}${directoryOnly ? "/" : ""}`;
+  return (negated ? "!" : "") + scoped.replace(/\/+/g, "/");
+}
+
+export function addGitignoreFile(
+  ig: ignore.Ignore,
+  gitignorePath: string,
+  relativeDir: string,
+): boolean {
+  let content: string;
+  try {
+    const stats = fs.statSync(gitignorePath);
+    if (!stats.isFile()) return false;
+    content = fs.readFileSync(gitignorePath, "utf-8");
+  } catch {
+    return false;
+  }
+
+  for (const line of content.split(/\r?\n/)) {
+    const scoped = scopeGitignoreRule(line, relativeDir);
+    if (scoped) {
+      ig.add(scoped);
+    }
+  }
+  return true;
+}
+
+export function buildIgnoreInstance(dirPath: string): ignore.Ignore {
+  const root = path.resolve(dirPath);
+  const ig = buildIgnoreInstanceWithoutGitignore();
+  const pending: string[] = [""];
+
+  while (pending.length > 0) {
+    const relativeDir = pending.pop()!;
+    const absoluteDir = relativeDir ? path.join(root, relativeDir) : root;
+    addGitignoreFile(ig, path.join(absoluteDir, ".gitignore"), relativeDir);
+
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(absoluteDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === ".git") continue;
+      const childRelative = relativeDir
+        ? `${relativeDir}/${entry.name}`
+        : entry.name;
+      if (!ig.ignores(`${childRelative}/`)) {
+        pending.push(childRelative);
+      }
+    }
+  }
+
+  return ig;
 }

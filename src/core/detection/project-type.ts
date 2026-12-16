@@ -780,14 +780,24 @@ function detectProjectTypeAdvanced(directory: string): DetectionScore[] {
   return Array.from(scores.values()).sort((a, b) => b.score - a.score);
 }
 
-export function detectProjectType(directory: string): ProjectType {
-  const scores = detectProjectTypeAdvanced(directory);
+const projectTypeCache = new Map<string, ProjectType>();
 
-  if (scores.length === 0) {
-    return ProjectType.Unknown;
+export function clearProjectTypeCache(): void {
+  projectTypeCache.clear();
+}
+
+export function detectProjectType(directory: string): ProjectType {
+  const key = path.resolve(directory);
+  const cached = projectTypeCache.get(key);
+  if (cached !== undefined) {
+    return cached;
   }
 
-  return scores[0].type;
+  const scores = detectProjectTypeAdvanced(directory);
+  const projectType =
+    scores.length === 0 ? ProjectType.Unknown : scores[0].type;
+  projectTypeCache.set(key, projectType);
+  return projectType;
 }
 
 export function getProjectExcludes(projectType: ProjectType): ProjectExcludes {

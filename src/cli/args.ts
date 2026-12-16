@@ -448,6 +448,12 @@ export function parseArgs(argv?: string[]): Args {
     throw new InvalidArgumentError("--dry-run requires --rm-comments");
   }
 
+  if (args.watch && args.rm_comments) {
+    throw new InvalidArgumentError(
+      "--rm-comments cannot be combined with --watch",
+    );
+  }
+
   if (args.force && !args.init) {
     throw new InvalidArgumentError("--force requires --init");
   }

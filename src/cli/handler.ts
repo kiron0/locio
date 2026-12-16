@@ -14,7 +14,6 @@ import {
 import type { Summary } from "../core/types.js";
 import { detectWorkspaces } from "../core/workspace/workspace.js";
 import { createLogger } from "../utils/logger.js";
-import { UsageStatsTracker } from "../utils/metrics.js";
 import { getPackageVersion } from "../utils/version.js";
 import type { Args } from "./args.js";
 import { initializeConfig } from "./config.js";
@@ -74,7 +73,6 @@ async function run(args: Args): Promise<RunResult | LineCounterError> {
   }
 
   const summaryMap = new Map<string, Summary>();
-  const usageTracker = !args.quiet ? new UsageStatsTracker() : null;
   let partialErrors = 0;
 
   for (const dir of targetDirs) {
@@ -108,17 +106,7 @@ async function run(args: Args): Promise<RunResult | LineCounterError> {
       continue;
     }
 
-    result.by_language = groupByLanguage(result);
-
-    if (args.duplicates && result.details.length > 0) {
-      result.duplicate_groups = findDuplicates(result.details, targetPath);
-    }
-
     summaryMap.set(targetPath, result);
-
-    if (usageTracker) {
-      usageTracker.trackScan(dirArgs, result);
-    }
   }
 
   if (summaryMap.size === 0) {
@@ -142,15 +130,17 @@ async function run(args: Args): Promise<RunResult | LineCounterError> {
     return { partialErrors: combined._errors || 0 };
   }
 
+  const scannedDirs = Array.from(summaryMap.keys());
   combined.by_language = groupByLanguage(combined);
   if (args.duplicates && combined.details.length > 0) {
     combined.duplicate_groups = findDuplicates(
       combined.details,
-      targetDirs[0]!,
+      scannedDirs[0]!,
     );
   }
 
-  args.directories = targetDirs;
+  args.directory = scannedDirs[0]!;
+  args.directories = scannedDirs;
   const exportErrors = exportReport(combined, args);
 
   return {
@@ -183,8 +173,6 @@ async function runSingleDirectory(
   }
 
   args.directory = targetPath;
-
-  const usageTracker = !args.quiet ? new UsageStatsTracker() : null;
 
   if (args.rm_comments) {
     logger.info(chalk.cyan("Removing comments from files...\n"));
@@ -221,16 +209,10 @@ async function runSingleDirectory(
     return summary;
   }
 
-  if (!isError(summary)) {
-    summary.by_language = groupByLanguage(summary);
+  summary.by_language = groupByLanguage(summary);
 
-    if (args.duplicates && summary.details.length > 0) {
-      summary.duplicate_groups = findDuplicates(summary.details, targetPath);
-    }
-  }
-
-  if (usageTracker && !isError(summary)) {
-    usageTracker.trackScan(args, summary);
+  if (args.duplicates && summary.details.length > 0) {
+    summary.duplicate_groups = findDuplicates(summary.details, targetPath);
   }
 
   const exportErrors = exportReport(summary, args);
@@ -308,13 +290,29 @@ function getErrorExamples(code: ErrorCode): string[] {
   return examples[code] || [];
 }
 
+function flushStream(stream: NodeJS.WriteStream): Promise<void> {
+  return new Promise((resolve) => {
+    if (stream.writableLength === 0) {
+      resolve();
+      return;
+    }
+    stream.write("", () => resolve());
+  });
+}
+
+async function exitAfterFlush(code: number): Promise<void> {
+  await Promise.all([flushStream(process.stdout), flushStream(process.stderr)]);
+  process.exit(code);
+}
+
 export async function runWithExit(args: Args): Promise<void> {
   const result = await run(args);
   if (isError(result)) {
     console.error(formatError(result));
-    process.exit(1);
+    await exitAfterFlush(1);
+    return;
   }
   if (!args.watch) {
-    process.exit(result.partialErrors > 0 ? 2 : 0);
+    await exitAfterFlush(result.partialErrors > 0 ? 2 : 0);
   }
 }

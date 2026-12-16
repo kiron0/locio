@@ -11,212 +11,191 @@ export interface CommentStats {
   blankLines: number;
 }
 
+export type CommentRemovalSkipReason =
+  "unsupported-language" | "not-text" | "not-utf8" | "symlink" | "hardlink";
+
+export interface CommentRemovalResult {
+  success: boolean;
+  commentsFound: boolean;
+  skipped?: CommentRemovalSkipReason;
+}
+
 interface CommentPatterns {
   singleLine: string[];
   multiLineStart: string;
   multiLineEnd: string;
   supportsMultiLine: boolean;
+  boundaryMarkers: Set<string>;
+  lineStartMarkers: Set<string>;
+  regexLiterals: boolean;
+  templateLiterals: boolean;
+  tripleQuotes: boolean;
+  singleQuoteStrings: boolean;
+  rustLifetimes: boolean;
+  transposeQuote: boolean;
+  removable: boolean;
 }
 
-const commentPatternsCache = new Map<string, CommentPatterns>();
+type PatternSpec = Partial<
+  Omit<CommentPatterns, "boundaryMarkers" | "lineStartMarkers">
+> & {
+  boundaryMarkers?: string[];
+  lineStartMarkers?: string[];
+};
 
-function getCommentPatterns(extension: string): CommentPatterns {
-  const ext = extension.toLowerCase().replace(/^\./, "");
+const C_STYLE: PatternSpec = {
+  singleLine: ["//"],
+  multiLineStart: "/*",
+  multiLineEnd: "*/",
+};
 
-  if (commentPatternsCache.has(ext)) {
-    return commentPatternsCache.get(ext)!;
-  }
+const HASH_STYLE: PatternSpec = {
+  singleLine: ["#"],
+  boundaryMarkers: ["#"],
+};
 
-  const singleLineMarkers: string[] = [];
-  let multiLineStart = "";
-  let multiLineEnd = "";
-  let supportsMultiLine = false;
+const LANGUAGE_SPECS: Array<[string[], PatternSpec]> = [
+  [
+    ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"],
+    { ...C_STYLE, regexLiterals: true, templateLiterals: true },
+  ],
+  [
+    ["c", "cpp", "cc", "cxx", "h", "hpp", "hh", "hxx", "java", "cs", "php"],
+    C_STYLE,
+  ],
+  [["go"], { ...C_STYLE, templateLiterals: true }],
+  [["rust", "rs"], { ...C_STYLE, rustLifetimes: true }],
+  [
+    ["swift", "dart", "kt", "kts", "scala", "sc"],
+    { ...C_STYLE, tripleQuotes: true },
+  ],
+  [
+    ["sh", "bash", "zsh", "fish", "rb", "ruby", "r", "pl", "perl", "pm"],
+    HASH_STYLE,
+  ],
+  [["py", "python", "pyw"], { ...HASH_STYLE, tripleQuotes: true }],
+  [["yaml", "yml", "toml", "conf", "ini", "cfg"], HASH_STYLE],
+  [
+    ["dockerfile", "makefile", "gnumakefile", "make", "mk", "cmake"],
+    HASH_STYLE,
+  ],
+  [["rakefile", "gemfile"], HASH_STYLE],
+  [
+    ["html", "htm", "xml", "xhtml", "svg"],
+    {
+      singleLine: [],
+      multiLineStart: "<!--",
+      multiLineEnd: "-->",
+      singleQuoteStrings: false,
+    },
+  ],
+  [["css"], { singleLine: [], multiLineStart: "/*", multiLineEnd: "*/" }],
+  [
+    ["scss", "less", "styl"],
+    {
+      singleLine: ["//"],
+      boundaryMarkers: ["//"],
+      multiLineStart: "/*",
+      multiLineEnd: "*/",
+    },
+  ],
+  [
+    ["sass"],
+    {
+      singleLine: ["//"],
+      boundaryMarkers: ["//"],
+      multiLineStart: "/*",
+      multiLineEnd: "*/",
+      removable: false,
+    },
+  ],
+  [["sql"], { singleLine: ["--"], multiLineStart: "/*", multiLineEnd: "*/" }],
+  [["lua"], { singleLine: ["--"], multiLineStart: "--[[", multiLineEnd: "]]" }],
+  [
+    ["pas", "p", "pp"],
+    { singleLine: ["//"], multiLineStart: "(*", multiLineEnd: "*)" },
+  ],
+  [
+    ["hs", "lhs"],
+    {
+      singleLine: ["--"],
+      multiLineStart: "{-",
+      multiLineEnd: "-}",
+      singleQuoteStrings: false,
+    },
+  ],
+  [["erl", "hrl"], { singleLine: ["%"] }],
+  [["vhd", "vhdl"], { singleLine: ["--"] }],
+  [
+    ["m", "matlab"],
+    { singleLine: ["%"], transposeQuote: true, removable: false },
+  ],
+  [["ps1", "psm1"], HASH_STYLE],
+  [["bat", "cmd"], { singleLine: ["::"], lineStartMarkers: ["::"] }],
+  [["vbs"], { singleLine: ["'"] }],
+  [["ex", "exs"], HASH_STYLE],
+  [
+    ["clj", "cljs", "cljc", "lisp", "lsp", "el", "rkt", "rktl"],
+    { singleLine: [";"], singleQuoteStrings: false },
+  ],
+  [
+    ["fs", "fsi", "fsx"],
+    { singleLine: ["//"], multiLineStart: "(*", multiLineEnd: "*)" },
+  ],
+  [
+    ["ml", "mli"],
+    {
+      singleLine: [],
+      multiLineStart: "(*",
+      multiLineEnd: "*)",
+      singleQuoteStrings: false,
+    },
+  ],
+  [
+    ["vue", "svelte", "astro"],
+    { ...C_STYLE, boundaryMarkers: ["//"], removable: false },
+  ],
+];
 
-  switch (ext) {
-    case "js":
-    case "jsx":
-    case "ts":
-    case "tsx":
-    case "c":
-    case "cpp":
-    case "cc":
-    case "cxx":
-    case "h":
-    case "hpp":
-    case "java":
-    case "cs":
-    case "php":
-    case "swift":
-    case "go":
-    case "rust":
-    case "rs":
-    case "dart":
-    case "kt":
-    case "scala":
-    case "sc":
-      singleLineMarkers.push("//");
-      multiLineStart = "/*";
-      multiLineEnd = "*/";
-      supportsMultiLine = true;
-      break;
+const DEFAULT_SPEC: PatternSpec = {
+  singleLine: ["//", "#", "--"],
+  boundaryMarkers: ["//", "#", "--"],
+  removable: false,
+};
 
-    case "sh":
-    case "bash":
-    case "zsh":
-    case "fish":
-    case "py":
-    case "python":
-    case "rb":
-    case "ruby":
-    case "r":
-    case "pl":
-    case "perl":
-    case "yaml":
-    case "yml":
-    case "toml":
-    case "conf":
-    case "ini":
-    case "cfg":
-    case "dockerfile":
-    case "makefile":
-    case "make":
-    case "cmake":
-      singleLineMarkers.push("#");
-      break;
-
-    case "html":
-    case "htm":
-    case "xml":
-    case "xhtml":
-    case "svg":
-      singleLineMarkers.push("<!--");
-      multiLineStart = "<!--";
-      multiLineEnd = "-->";
-      supportsMultiLine = true;
-      break;
-
-    case "css":
-    case "scss":
-    case "sass":
-    case "less":
-    case "styl":
-      multiLineStart = "/*";
-      multiLineEnd = "*/";
-      supportsMultiLine = true;
-      break;
-
-    case "sql":
-      singleLineMarkers.push("--");
-      multiLineStart = "/*";
-      multiLineEnd = "*/";
-      supportsMultiLine = true;
-      break;
-
-    case "lua":
-      singleLineMarkers.push("--");
-      multiLineStart = "--[[";
-      multiLineEnd = "]]";
-      supportsMultiLine = true;
-      break;
-
-    case "pas":
-    case "p":
-    case "pp":
-      singleLineMarkers.push("//");
-      multiLineStart = "(*";
-      multiLineEnd = "*)";
-      supportsMultiLine = true;
-      break;
-
-    case "hs":
-    case "lhs":
-      singleLineMarkers.push("--");
-      multiLineStart = "{-";
-      multiLineEnd = "-}";
-      supportsMultiLine = true;
-      break;
-
-    case "erl":
-    case "hrl":
-      singleLineMarkers.push("%");
-      break;
-
-    case "vhd":
-    case "vhdl":
-      singleLineMarkers.push("--");
-      break;
-
-    case "m":
-    case "matlab":
-      singleLineMarkers.push("%");
-      break;
-
-    case "ps1":
-    case "psm1":
-      singleLineMarkers.push("#");
-      break;
-
-    case "bat":
-    case "cmd":
-      singleLineMarkers.push("::");
-      break;
-
-    case "vbs":
-      singleLineMarkers.push("'");
-      break;
-
-    case "ex":
-    case "exs":
-      singleLineMarkers.push("#");
-      break;
-
-    case "clj":
-    case "cljs":
-    case "cljc":
-      singleLineMarkers.push(";");
-      break;
-
-    case "lisp":
-    case "lsp":
-    case "el":
-      singleLineMarkers.push(";");
-      break;
-
-    case "fs":
-    case "fsi":
-    case "fsx":
-      singleLineMarkers.push("//");
-      multiLineStart = "(*";
-      multiLineEnd = "*)";
-      supportsMultiLine = true;
-      break;
-
-    case "ml":
-    case "mli":
-      multiLineStart = "(*";
-      multiLineEnd = "*)";
-      supportsMultiLine = true;
-      break;
-
-    case "rkt":
-    case "rktl":
-      singleLineMarkers.push(";");
-      break;
-
-    default:
-      singleLineMarkers.push("//", "#", "--");
-      break;
-  }
-
-  const patterns: CommentPatterns = {
-    singleLine: singleLineMarkers,
+function buildPatterns(spec: PatternSpec): CommentPatterns {
+  const multiLineStart = spec.multiLineStart ?? "";
+  const multiLineEnd = spec.multiLineEnd ?? "";
+  return {
+    singleLine: spec.singleLine ?? [],
     multiLineStart,
     multiLineEnd,
-    supportsMultiLine,
+    supportsMultiLine: multiLineStart.length > 0 && multiLineEnd.length > 0,
+    boundaryMarkers: new Set(spec.boundaryMarkers ?? []),
+    lineStartMarkers: new Set(spec.lineStartMarkers ?? []),
+    regexLiterals: spec.regexLiterals ?? false,
+    templateLiterals: spec.templateLiterals ?? false,
+    tripleQuotes: spec.tripleQuotes ?? false,
+    singleQuoteStrings: spec.singleQuoteStrings ?? true,
+    rustLifetimes: spec.rustLifetimes ?? false,
+    transposeQuote: spec.transposeQuote ?? false,
+    removable: spec.removable ?? true,
   };
+}
 
-  commentPatternsCache.set(ext, patterns);
-  return patterns;
+const PATTERNS_BY_LANGUAGE = new Map<string, CommentPatterns>();
+for (const [keys, spec] of LANGUAGE_SPECS) {
+  const patterns = buildPatterns(spec);
+  for (const key of keys) {
+    PATTERNS_BY_LANGUAGE.set(key, patterns);
+  }
+}
+const DEFAULT_PATTERNS = buildPatterns(DEFAULT_SPEC);
+
+function getCommentPatterns(filePath: string): CommentPatterns {
+  const extension = path.extname(filePath).toLowerCase().replace(/^\./, "");
+  const key = extension || path.basename(filePath).toLowerCase();
+  return PATTERNS_BY_LANGUAGE.get(key) ?? DEFAULT_PATTERNS;
 }
 
 enum StringState {
@@ -225,265 +204,286 @@ enum StringState {
   DoubleQuote,
   TemplateLiteral,
   RegexLiteral,
+  TripleDouble,
+  TripleSingle,
 }
 
-function findCommentInLine(
-  line: string,
-  patterns: CommentPatterns,
-  inMultiLineComment: boolean,
-  inStringState: StringState = StringState.None,
-): {
-  commentStart: number;
-  commentEnd: number;
-  isMultiLine: boolean;
-  endsMultiLine: boolean;
-  commentMarker: string;
-  hasCodeBefore: boolean;
-  hasCodeAfter: boolean;
+interface ScanState {
+  inBlock: boolean;
   stringState: StringState;
-} | null {
-  let stringState: StringState = inStringState;
-  let escapeNext = false;
-  let i = 0;
-  let regexStartPos = -1;
+}
 
-  const singleLineComments: Array<{ pos: number; marker: string }> = [];
-  let multiLineStartPos = -1;
-  let multiLineEndPos = -1;
+interface Span {
+  start: number;
+  end: number;
+}
 
-  while (i < line.length) {
-    const char = line[i];
+interface LineScan {
+  spans: Span[];
+  state: ScanState;
+}
 
-    if (escapeNext) {
-      escapeNext = false;
-      i++;
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "typeof",
+  "instanceof",
+  "case",
+  "do",
+  "else",
+  "in",
+  "of",
+  "new",
+  "delete",
+  "void",
+  "throw",
+  "yield",
+  "await",
+]);
+
+const IDENTIFIER_CHAR = /[A-Za-z0-9_$]/;
+const WHITESPACE = /\s/;
+
+function canStartRegex(line: string, index: number): boolean {
+  let j = index - 1;
+  while (j >= 0 && WHITESPACE.test(line[j])) j--;
+  if (j < 0) return true;
+
+  const previous = line[j];
+  if (IDENTIFIER_CHAR.test(previous)) {
+    let k = j;
+    while (k >= 0 && IDENTIFIER_CHAR.test(line[k])) k--;
+    return REGEX_PRECEDING_KEYWORDS.has(line.slice(k + 1, j + 1));
+  }
+
+  return !/[)\]}"'`]/.test(previous);
+}
+
+function opensSingleQuote(
+  line: string,
+  index: number,
+  patterns: CommentPatterns,
+): boolean {
+  if (!patterns.singleQuoteStrings) return false;
+
+  if (patterns.rustLifetimes) {
+    return line[index + 1] === "\\" || line[index + 2] === "'";
+  }
+
+  if (patterns.transposeQuote && index > 0) {
+    return !/[A-Za-z0-9_)\]}.']/.test(line[index - 1]);
+  }
+
+  return true;
+}
+
+function matchSingleLineMarker(
+  line: string,
+  index: number,
+  patterns: CommentPatterns,
+): boolean {
+  for (const marker of patterns.singleLine) {
+    if (!line.startsWith(marker, index)) continue;
+
+    if (
+      patterns.boundaryMarkers.has(marker) &&
+      index > 0 &&
+      !WHITESPACE.test(line[index - 1])
+    ) {
       continue;
     }
 
-    if (char === "\\" && stringState !== StringState.None) {
-      escapeNext = true;
+    if (
+      patterns.lineStartMarkers.has(marker) &&
+      line.slice(0, index).trim().length > 0
+    ) {
+      continue;
+    }
+
+    return true;
+  }
+  return false;
+}
+
+function skipTemplateExpression(line: string, index: number): number {
+  let depth = 1;
+  let i = index;
+  while (i < line.length && depth > 0) {
+    if (line[i] === "{") depth++;
+    else if (line[i] === "}") depth--;
+    i++;
+  }
+  return i;
+}
+
+function scanLineOnce(
+  line: string,
+  patterns: CommentPatterns,
+  initial: ScanState,
+  divisionSlashes: Set<number>,
+): LineScan & { regexStart: number } {
+  const spans: Span[] = [];
+  const length = line.length;
+  let inBlock = initial.inBlock;
+  let stringState = initial.stringState;
+  let blockStart = 0;
+  let regexStart = -1;
+  let inRegexClass = false;
+  let i = 0;
+
+  while (i < length) {
+    if (inBlock) {
+      const endIndex = line.indexOf(patterns.multiLineEnd, i);
+      if (endIndex === -1) {
+        spans.push({ start: blockStart, end: length });
+        i = length;
+        break;
+      }
+      const close = endIndex + patterns.multiLineEnd.length;
+      spans.push({ start: blockStart, end: close });
+      inBlock = false;
+      i = close;
+      continue;
+    }
+
+    const char = line[i];
+
+    if (stringState !== StringState.None) {
+      if (char === "\\") {
+        i += 2;
+        continue;
+      }
+
+      switch (stringState) {
+        case StringState.TripleDouble:
+        case StringState.TripleSingle: {
+          const quote =
+            stringState === StringState.TripleDouble ? '"""' : "'''";
+          if (line.startsWith(quote, i)) {
+            stringState = StringState.None;
+            i += 3;
+            continue;
+          }
+          break;
+        }
+        case StringState.TemplateLiteral:
+          if (char === "`") {
+            stringState = StringState.None;
+          } else if (char === "$" && line[i + 1] === "{") {
+            i = skipTemplateExpression(line, i + 2);
+            continue;
+          }
+          break;
+        case StringState.RegexLiteral:
+          if (inRegexClass) {
+            if (char === "]") inRegexClass = false;
+          } else if (char === "[") {
+            inRegexClass = true;
+          } else if (char === "/") {
+            stringState = StringState.None;
+            regexStart = -1;
+            i++;
+            while (i < length && /[a-z]/i.test(line[i])) i++;
+            continue;
+          }
+          break;
+        case StringState.DoubleQuote:
+          if (char === '"') stringState = StringState.None;
+          break;
+        case StringState.SingleQuote:
+          if (char === "'") stringState = StringState.None;
+          break;
+      }
+
       i++;
       continue;
     }
 
     if (
-      stringState === StringState.TemplateLiteral &&
-      char === "$" &&
-      i + 1 < line.length &&
-      line[i + 1] === "{"
+      patterns.supportsMultiLine &&
+      line.startsWith(patterns.multiLineStart, i)
     ) {
-      let depth = 1;
-      i += 2;
-      while (i < line.length && depth > 0) {
-        if (line[i] === "{") depth++;
-        else if (line[i] === "}") depth--;
-        i++;
-      }
+      inBlock = true;
+      blockStart = i;
+      i += patterns.multiLineStart.length;
       continue;
     }
 
-    if (stringState === StringState.None) {
-      if (char === '"') {
-        stringState = StringState.DoubleQuote;
-      } else if (char === "'") {
-        stringState = StringState.SingleQuote;
-      } else if (char === "`") {
-        stringState = StringState.TemplateLiteral;
-      } else if (char === "/") {
-        if (i + 1 < line.length) {
-          const nextChar = line[i + 1];
-          if (nextChar === "/" || nextChar === "*") {
-            for (const marker of patterns.singleLine) {
-              if (line.substring(i).startsWith(marker)) {
-                singleLineComments.push({ pos: i, marker });
-                break;
-              }
-            }
-            if (patterns.supportsMultiLine && multiLineStartPos === -1) {
-              if (line.substring(i).startsWith(patterns.multiLineStart)) {
-                multiLineStartPos = i;
-              }
-            }
-            i++;
-            continue;
-          } else {
-            const prevChar = i > 0 ? line[i - 1] : " ";
-            const prevIsValidForRegex = /[\s,;=([{!&|?:]/.test(prevChar);
-            if (prevIsValidForRegex) {
-              stringState = StringState.RegexLiteral;
-              regexStartPos = i;
-            }
-          }
-        } else {
-        }
-      }
-    } else if (stringState === StringState.DoubleQuote && char === '"') {
-      stringState = StringState.None;
-    } else if (stringState === StringState.SingleQuote && char === "'") {
-      stringState = StringState.None;
-    } else if (stringState === StringState.TemplateLiteral && char === "`") {
-      stringState = StringState.None;
-    } else if (stringState === StringState.RegexLiteral) {
-      if (char === "\\") {
-        if (i + 1 < line.length) {
-          i += 2;
-        } else {
-          i++;
-        }
-        continue;
-      }
-      if (char === "/") {
-        if (i + 1 < line.length) {
-          const nextChar = line[i + 1];
-          if (/[gimsuvy]/.test(nextChar)) {
-            let flagEnd = i + 1;
-            while (flagEnd < line.length && /[gimsuvy]/.test(line[flagEnd])) {
-              flagEnd++;
-            }
-            if (flagEnd >= line.length || !/[a-zA-Z0-9_]/.test(line[flagEnd])) {
-              stringState = StringState.None;
-              regexStartPos = -1;
-              i = flagEnd - 1;
-            }
-          } else if (!/[a-zA-Z0-9_]/.test(nextChar)) {
-            stringState = StringState.None;
-            regexStartPos = -1;
-          }
-        } else {
-          stringState = StringState.None;
-          regexStartPos = -1;
-        }
-      } else if (char === " " || char === "\t") {
-        const charsSinceRegexStart = i - regexStartPos - 1;
-        let onlyWhitespace = true;
-        for (let k = regexStartPos + 1; k < i; k++) {
-          if (line[k] !== " " && line[k] !== "\t") {
-            onlyWhitespace = false;
-            break;
-          }
-        }
-        if (onlyWhitespace && charsSinceRegexStart <= 2) {
-          let j = i + 1;
-          while (j < line.length && (line[j] === " " || line[j] === "\t")) {
-            j++;
-          }
-          if (j < line.length && /[0-9;,)}\]\]]/.test(line[j])) {
-            stringState = StringState.None;
-            regexStartPos = -1;
-          }
-        }
-      } else if (/[;,)}\]\]]/.test(char)) {
-        stringState = StringState.None;
-        regexStartPos = -1;
-      }
+    if (matchSingleLineMarker(line, i, patterns)) {
+      spans.push({ start: i, end: length });
+      i = length;
+      break;
     }
 
-    if (stringState === StringState.None) {
-      const beforeLen = singleLineComments.length;
-      for (const marker of patterns.singleLine) {
-        if (line.substring(i).startsWith(marker)) {
-          singleLineComments.push({ pos: i, marker });
-          break;
-        }
-      }
-      if (singleLineComments.length > beforeLen) {
-        break;
-      }
+    if (patterns.tripleQuotes && line.startsWith('"""', i)) {
+      stringState = StringState.TripleDouble;
+      i += 3;
+      continue;
+    }
+    if (patterns.tripleQuotes && line.startsWith("'''", i)) {
+      stringState = StringState.TripleSingle;
+      i += 3;
+      continue;
+    }
 
-      if (patterns.supportsMultiLine && multiLineStartPos === -1) {
-        if (line.substring(i).startsWith(patterns.multiLineStart)) {
-          multiLineStartPos = i;
-          break;
-        }
-      }
-
-      if (patterns.supportsMultiLine && inMultiLineComment) {
-        if (line.substring(i).startsWith(patterns.multiLineEnd)) {
-          multiLineEndPos = i;
-          break;
-        }
-      }
+    if (char === '"') {
+      stringState = StringState.DoubleQuote;
+    } else if (char === "'" && opensSingleQuote(line, i, patterns)) {
+      stringState = StringState.SingleQuote;
+    } else if (char === "`" && patterns.templateLiterals) {
+      stringState = StringState.TemplateLiteral;
+    } else if (
+      char === "/" &&
+      patterns.regexLiterals &&
+      !divisionSlashes.has(i) &&
+      canStartRegex(line, i)
+    ) {
+      stringState = StringState.RegexLiteral;
+      regexStart = i;
+      inRegexClass = false;
     }
 
     i++;
   }
 
-  if (inMultiLineComment) {
-    if (multiLineEndPos !== -1) {
-      const beforeComment = line.substring(0, multiLineEndPos).trim();
-      const afterComment = line
-        .substring(multiLineEndPos + patterns.multiLineEnd.length)
-        .trim();
-      return {
-        commentStart: 0,
-        commentEnd: multiLineEndPos + patterns.multiLineEnd.length,
-        isMultiLine: true,
-        endsMultiLine: true,
-        commentMarker: patterns.multiLineEnd,
-        hasCodeBefore: beforeComment.length > 0,
-        hasCodeAfter: afterComment.length > 0,
-        stringState: StringState.None,
-      };
-    }
-    return {
-      commentStart: 0,
-      commentEnd: line.length,
-      isMultiLine: true,
-      endsMultiLine: false,
-      commentMarker: patterns.multiLineEnd,
-      hasCodeBefore: false,
-      hasCodeAfter: false,
-      stringState: StringState.None,
-    };
-  }
-
-  if (patterns.supportsMultiLine && multiLineStartPos !== -1) {
-    const beforeComment = line.substring(0, multiLineStartPos).trim();
-    const endIndex = line.indexOf(patterns.multiLineEnd, multiLineStartPos);
-    const endsOnSameLine = endIndex !== -1;
-    const afterComment = endsOnSameLine
-      ? line.substring(endIndex + patterns.multiLineEnd.length).trim()
-      : "";
-
-    return {
-      commentStart: multiLineStartPos,
-      commentEnd: endsOnSameLine
-        ? endIndex + patterns.multiLineEnd.length
-        : line.length,
-      isMultiLine: true,
-      endsMultiLine: endsOnSameLine,
-      commentMarker: patterns.multiLineStart,
-      hasCodeBefore: beforeComment.length > 0,
-      hasCodeAfter: afterComment.length > 0,
-      stringState: StringState.None,
-    };
-  }
-
-  if (singleLineComments.length > 0) {
-    const comment = singleLineComments[0];
-    const beforeComment = line.substring(0, comment.pos).trim();
-    return {
-      commentStart: comment.pos,
-      commentEnd: line.length,
-      isMultiLine: false,
-      endsMultiLine: false,
-      commentMarker: comment.marker,
-      hasCodeBefore: beforeComment.length > 0,
-      hasCodeAfter: false,
-      stringState: StringState.None,
-    };
-  }
-
   return {
-    commentStart: 0,
-    commentEnd: 0,
-    isMultiLine: false,
-    endsMultiLine: false,
-    commentMarker: "",
-    hasCodeBefore: false,
-    hasCodeAfter: false,
-    stringState,
+    spans,
+    state: { inBlock, stringState },
+    regexStart: stringState === StringState.RegexLiteral ? regexStart : -1,
   };
+}
+
+function scanLine(
+  line: string,
+  patterns: CommentPatterns,
+  initial: ScanState,
+): LineScan {
+  const divisionSlashes = new Set<number>();
+
+  while (true) {
+    const result = scanLineOnce(line, patterns, initial, divisionSlashes);
+    if (result.regexStart !== -1 && !divisionSlashes.has(result.regexStart)) {
+      divisionSlashes.add(result.regexStart);
+      continue;
+    }
+
+    let stringState = result.state.stringState;
+    if (
+      stringState !== StringState.TemplateLiteral &&
+      stringState !== StringState.TripleDouble &&
+      stringState !== StringState.TripleSingle
+    ) {
+      stringState = StringState.None;
+    }
+
+    return {
+      spans: result.spans,
+      state: { inBlock: result.state.inBlock, stringState },
+    };
+  }
+}
+
+function isShebang(lineIndex: number, line: string): boolean {
+  return lineIndex === 0 && line.startsWith("#!");
 }
 
 export function countLinesWithComments(
@@ -493,25 +493,24 @@ export function countLinesWithComments(
   try {
     const contents = content ?? fs.readFileSync(filePath, "utf-8");
     const lines = splitContentIntoLines(contents);
+    const patterns = getCommentPatterns(filePath);
 
-    const extension = path.extname(filePath);
-    const patterns = getCommentPatterns(extension);
-
-    let totalLines = lines.length;
     let codeLines = 0;
     let commentLines = 0;
     let fullLineComments = 0;
     let inlineComments = 0;
     let blankLines = 0;
 
-    let inMultiLineComment = false;
-    let stringState: StringState = StringState.None;
+    let state: ScanState = {
+      inBlock: false,
+      stringState: StringState.None,
+    };
 
-    for (const line of lines) {
-      const trimmed = line.trim();
+    for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+      const line = lines[lineIndex];
 
-      if (trimmed.length === 0) {
-        if (inMultiLineComment) {
+      if (line.trim().length === 0) {
+        if (state.inBlock) {
           commentLines++;
           fullLineComments++;
         } else {
@@ -520,53 +519,47 @@ export function countLinesWithComments(
         continue;
       }
 
-      const commentInfo = findCommentInLine(
-        line,
-        patterns,
-        inMultiLineComment,
-        stringState,
-      );
-
-      if (commentInfo) {
-        stringState = commentInfo.stringState;
+      if (isShebang(lineIndex, line)) {
+        codeLines++;
+        continue;
       }
 
-      if (commentInfo && commentInfo.commentMarker) {
-        if (commentInfo.isMultiLine) {
-          if (commentInfo.endsMultiLine) {
-            inMultiLineComment = false;
-          } else {
-            inMultiLineComment = true;
-          }
+      const scan = scanLine(line, patterns, state);
+      state = scan.state;
+
+      if (scan.spans.length === 0) {
+        codeLines++;
+        continue;
+      }
+
+      const firstSpan = scan.spans[0];
+      const hasCodeBefore = line.slice(0, firstSpan.start).trim().length > 0;
+      let hasCodeAfter = false;
+      let cursor = firstSpan.end;
+      for (let k = 1; k < scan.spans.length; k++) {
+        if (line.slice(cursor, scan.spans[k].start).trim().length > 0) {
+          hasCodeAfter = true;
         }
+        cursor = scan.spans[k].end;
+      }
+      if (line.slice(cursor).trim().length > 0) {
+        hasCodeAfter = true;
+      }
 
-        const isFullLineComment = !commentInfo.hasCodeBefore;
-
-        if (isFullLineComment) {
-          fullLineComments++;
-          if (commentInfo.hasCodeAfter) {
-            codeLines++;
-          }
-        } else {
-          inlineComments++;
-          codeLines++;
-          if (commentInfo.hasCodeAfter) {
-          }
-        }
-
-        commentLines++;
+      if (hasCodeBefore) {
+        inlineComments++;
+        codeLines++;
       } else {
-        if (inMultiLineComment) {
-          commentLines++;
-          fullLineComments++;
-        } else {
+        fullLineComments++;
+        if (hasCodeAfter) {
           codeLines++;
         }
       }
+      commentLines++;
     }
 
     return {
-      totalLines,
+      totalLines: lines.length,
       codeLines,
       commentLines,
       fullLineComments,
@@ -578,346 +571,208 @@ export function countLinesWithComments(
   }
 }
 
+const DIRECTIVE_COMMENT =
+  /^\s*(?:eslint|@eslint|global\s|globals\s|exported\s|jshint|jscs:|@ts-|<reference|<amd-|@jsx|@flow|@noflow|@format|@license|@preserve|@cc_on|[#@]__PURE__|#__NO_SIDE_EFFECTS__|webpack[A-Z]|@vite-ignore|prettier-ignore|biome-ignore|deno-|dprint-ignore|istanbul\s|c8\s|v8\s|svelte-ignore|go:|\+build|nolint|lint:|noqa|type:|pyright:|mypy:|pylint:|fmt:|isort:|ruff:|-\*-|vim:|frozen_string_literal|encoding[:=]|coding[:=]|rubocop:|shellcheck\s|syntax=|escape=|check=|swiftlint:|NOSONAR|@jest-environment|@vitest-environment)/i;
+
+const LEADING_MARKER = /^(?:\/\/\/?|\/\*\*?|<!--|--|#|%|;+|::|')/;
+
+function isDirectiveComment(commentText: string): boolean {
+  if (commentText.startsWith("/*!")) return true;
+  if (/^\/\*\*?[\s*]*@(?:license|preserve)\b/.test(commentText)) return true;
+  if (/^\/\*[\s\S]*@license\b/.test(commentText)) return true;
+  return DIRECTIVE_COMMENT.test(commentText.replace(LEADING_MARKER, ""));
+}
+
+interface SourceLine {
+  start: number;
+  end: number;
+  eol: string;
+}
+
+function splitWithLineEndings(contents: string): SourceLine[] {
+  const lines: SourceLine[] = [];
+  let start = 0;
+  while (start < contents.length) {
+    let end = start;
+    while (
+      end < contents.length &&
+      contents[end] !== "\n" &&
+      contents[end] !== "\r"
+    ) {
+      end++;
+    }
+    let eol = "";
+    if (end < contents.length) {
+      eol =
+        contents[end] === "\r" && contents[end + 1] === "\n"
+          ? "\r\n"
+          : contents[end];
+    }
+    lines.push({ start, end, eol });
+    start = end + eol.length;
+  }
+  return lines;
+}
+
+function collectCommentSpans(
+  contents: string,
+  lines: SourceLine[],
+  patterns: CommentPatterns,
+): Span[] {
+  const spans: Span[] = [];
+  let state: ScanState = { inBlock: false, stringState: StringState.None };
+  let openSpan: Span | null = null;
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    const sourceLine = lines[lineIndex];
+    const text = contents.slice(sourceLine.start, sourceLine.end);
+
+    if (isShebang(lineIndex, text)) continue;
+
+    const startedInBlock = state.inBlock;
+    const scan = scanLine(text, patterns, state);
+    state = scan.state;
+
+    scan.spans.forEach((span, index) => {
+      const absolute = {
+        start: sourceLine.start + span.start,
+        end: sourceLine.start + span.end,
+      };
+      if (index === 0 && startedInBlock && openSpan) {
+        openSpan.end = absolute.end;
+      } else {
+        spans.push(absolute);
+        openSpan = absolute;
+      }
+    });
+
+    if (!state.inBlock) {
+      openSpan = null;
+    }
+  }
+
+  return spans;
+}
+
+function stripComments(contents: string, patterns: CommentPatterns): string {
+  const lines = splitWithLineEndings(contents);
+  const removable = collectCommentSpans(contents, lines, patterns).filter(
+    (span) => !isDirectiveComment(contents.slice(span.start, span.end)),
+  );
+
+  if (removable.length === 0) return contents;
+
+  let output = "";
+  let spanIndex = 0;
+
+  for (const line of lines) {
+    const lineLimit = line.end + line.eol.length;
+    while (
+      spanIndex < removable.length &&
+      removable[spanIndex].end <= line.start
+    ) {
+      spanIndex++;
+    }
+
+    let cursor = line.start;
+    let text = "";
+    let removedAny = false;
+
+    for (
+      let k = spanIndex;
+      k < removable.length && removable[k].start < lineLimit;
+      k++
+    ) {
+      const span = removable[k];
+      const from = Math.max(span.start, line.start);
+      const to = Math.min(span.end, line.end);
+      text += contents.slice(cursor, from);
+      cursor = Math.max(cursor, to);
+      removedAny = true;
+    }
+
+    if (!removedAny) {
+      output += contents.slice(line.start, line.end) + line.eol;
+      continue;
+    }
+
+    text += contents.slice(cursor, line.end);
+    const result = text.trimEnd();
+    if (result.trim().length > 0) {
+      output += result + line.eol;
+    }
+  }
+
+  return output;
+}
+
+function isTextBuffer(buffer: Buffer): boolean {
+  return !buffer.includes(0);
+}
+
 export function removeCommentsFromFile(
   filePath: string,
   dryRun: boolean = false,
-): {
-  success: boolean;
-  commentsFound: boolean;
-} {
+): CommentRemovalResult {
   try {
-    const contents = fs.readFileSync(filePath, "utf-8");
-    const originalLines = splitContentIntoLines(contents);
-    const hasTrailingNewline = /(?:\r\n|\n|\r)$/.test(contents);
-    const newline = contents.includes("\r\n")
-      ? "\r\n"
-      : contents.includes("\r") && !contents.includes("\n")
-        ? "\r"
-        : "\n";
-
-    const extension = path.extname(filePath);
-    const patterns = getCommentPatterns(extension);
-
-    let inMultiLineComment = false;
-    const processedLines: string[] = [];
-    let commentsFound = false;
-
-    for (const line of originalLines) {
-      const originalLine = line;
-      const processed = removeCommentsFromLine(
-        line,
-        patterns,
-        inMultiLineComment,
-      );
-
-      if (processed.line !== originalLine) {
-        commentsFound = true;
-      }
-
-      if (processed.line.trim() || !processed.isEmpty) {
-        processedLines.push(processed.line);
-      }
-      inMultiLineComment = processed.inMultiLineComment;
+    const patterns = getCommentPatterns(filePath);
+    if (!patterns.removable) {
+      return {
+        success: true,
+        commentsFound: false,
+        skipped: "unsupported-language",
+      };
     }
 
-    const newContents =
-      processedLines.join(newline) +
-      (hasTrailingNewline && processedLines.length > 0 ? newline : "");
-
-    if (commentsFound || newContents !== contents) {
-      if (!dryRun) {
-        fs.writeFileSync(filePath, newContents, "utf-8");
-      }
-      return { success: true, commentsFound: true };
+    const linkStats = fs.lstatSync(filePath);
+    if (linkStats.isSymbolicLink()) {
+      return { success: true, commentsFound: false, skipped: "symlink" };
+    }
+    if (linkStats.nlink > 1) {
+      return { success: true, commentsFound: false, skipped: "hardlink" };
     }
 
-    return { success: true, commentsFound: false };
+    const buffer = fs.readFileSync(filePath);
+    if (!isTextBuffer(buffer)) {
+      return { success: true, commentsFound: false, skipped: "not-text" };
+    }
+
+    const contents = buffer.toString("utf-8");
+    if (!Buffer.from(contents, "utf-8").equals(buffer)) {
+      return { success: true, commentsFound: false, skipped: "not-utf8" };
+    }
+
+    const newContents = stripComments(contents, patterns);
+    if (newContents === contents) {
+      return { success: true, commentsFound: false };
+    }
+
+    if (!dryRun) {
+      writeFileAtomically(filePath, newContents, linkStats.mode & 0o7777);
+    }
+    return { success: true, commentsFound: true };
   } catch {
     return { success: false, commentsFound: false };
   }
 }
 
-function isEslintComment(commentText: string): boolean {
-  const cleaned = commentText
-    .replace(/^\/\//, "")
-    .replace(/^\/\*/, "")
-    .replace(/\*\/$/, "")
-    .trim();
-  const lower = cleaned.toLowerCase();
-  return (
-    lower.startsWith("eslint") ||
-    lower.startsWith("@eslint") ||
-    lower.includes("eslint-disable") ||
-    lower.includes("eslint-enable")
+function writeFileAtomically(
+  filePath: string,
+  contents: string,
+  mode: number,
+): void {
+  const tempPath = path.join(
+    path.dirname(filePath),
+    `.${path.basename(filePath)}.locio-${process.pid}-${Date.now()}.tmp`,
   );
-}
-
-function removeCommentsFromLine(
-  line: string,
-  patterns: CommentPatterns,
-  inMultiLineComment: boolean,
-): { line: string; inMultiLineComment: boolean; isEmpty: boolean } {
-  if (inMultiLineComment) {
-    const endIndex = line.indexOf(patterns.multiLineEnd);
-    if (endIndex !== -1) {
-      const commentText = line.substring(
-        0,
-        endIndex + patterns.multiLineEnd.length,
-      );
-      const afterComment = line.substring(
-        endIndex + patterns.multiLineEnd.length,
-      );
-
-      if (isEslintComment(commentText)) {
-        return {
-          line: line.trimEnd(),
-          inMultiLineComment: false,
-          isEmpty: line.trim().length === 0,
-        };
-      }
-
-      return {
-        line: afterComment.trimEnd(),
-        inMultiLineComment: false,
-        isEmpty: afterComment.trim().length === 0,
-      };
-    }
-    if (isEslintComment(line)) {
-      return {
-        line: line.trimEnd(),
-        inMultiLineComment: true,
-        isEmpty: line.trim().length === 0,
-      };
-    }
-    return { line: "", inMultiLineComment: true, isEmpty: true };
+  try {
+    fs.writeFileSync(tempPath, contents, { encoding: "utf-8", flag: "wx" });
+    fs.chmodSync(tempPath, mode);
+    fs.renameSync(tempPath, filePath);
+  } catch (error) {
+    try {
+      fs.rmSync(tempPath, { force: true });
+    } catch {}
+    throw error;
   }
-
-  let stringState: StringState = StringState.None;
-  let escapeNext = false;
-  let i = 0;
-  let regexStartPos = -1;
-
-  const singleLineCommentPos: number[] = [];
-  let multiLineStartPos = -1;
-
-  while (i < line.length) {
-    const char = line[i];
-
-    if (escapeNext) {
-      escapeNext = false;
-      i++;
-      continue;
-    }
-
-    if (char === "\\" && stringState !== StringState.None) {
-      escapeNext = true;
-      i++;
-      continue;
-    }
-
-    if (
-      stringState === StringState.TemplateLiteral &&
-      char === "$" &&
-      i + 1 < line.length &&
-      line[i + 1] === "{"
-    ) {
-      let depth = 1;
-      i += 2;
-      while (i < line.length && depth > 0) {
-        if (line[i] === "{") depth++;
-        else if (line[i] === "}") depth--;
-        i++;
-      }
-      continue;
-    }
-
-    if (stringState === StringState.None) {
-      if (char === '"') {
-        stringState = StringState.DoubleQuote;
-      } else if (char === "'") {
-        stringState = StringState.SingleQuote;
-      } else if (char === "`") {
-        stringState = StringState.TemplateLiteral;
-      } else if (char === "/") {
-        if (i + 1 < line.length) {
-          const nextChar = line[i + 1];
-          if (nextChar === "/" || nextChar === "*") {
-            for (const marker of patterns.singleLine) {
-              if (line.substring(i).startsWith(marker)) {
-                singleLineCommentPos.push(i);
-                break;
-              }
-            }
-            if (patterns.supportsMultiLine && multiLineStartPos === -1) {
-              if (line.substring(i).startsWith(patterns.multiLineStart)) {
-                multiLineStartPos = i;
-              }
-            }
-            i++;
-            continue;
-          } else {
-            const prevChar = i > 0 ? line[i - 1] : " ";
-            const prevIsValidForRegex = /[\s,;=([{!&|?:]/.test(prevChar);
-            if (prevIsValidForRegex) {
-              stringState = StringState.RegexLiteral;
-              regexStartPos = i;
-            }
-          }
-        } else {
-        }
-      }
-    } else if (stringState === StringState.DoubleQuote && char === '"') {
-      stringState = StringState.None;
-    } else if (stringState === StringState.SingleQuote && char === "'") {
-      stringState = StringState.None;
-    } else if (stringState === StringState.TemplateLiteral && char === "`") {
-      stringState = StringState.None;
-    } else if (stringState === StringState.RegexLiteral) {
-      if (char === "\\") {
-        if (i + 1 < line.length) {
-          i += 2;
-        } else {
-          i++;
-        }
-        continue;
-      }
-      if (char === "/") {
-        if (i + 1 < line.length) {
-          const nextChar = line[i + 1];
-          if (/[gimsuvy]/.test(nextChar)) {
-            let flagEnd = i + 1;
-            while (flagEnd < line.length && /[gimsuvy]/.test(line[flagEnd])) {
-              flagEnd++;
-            }
-            if (flagEnd >= line.length || !/[a-zA-Z0-9_]/.test(line[flagEnd])) {
-              stringState = StringState.None;
-              regexStartPos = -1;
-              i = flagEnd - 1;
-            }
-          } else if (!/[a-zA-Z0-9_]/.test(nextChar)) {
-            stringState = StringState.None;
-            regexStartPos = -1;
-          }
-        } else {
-          stringState = StringState.None;
-          regexStartPos = -1;
-        }
-      } else if (char === " " || char === "\t") {
-        const charsSinceRegexStart = i - regexStartPos - 1;
-        let onlyWhitespace = true;
-        for (let k = regexStartPos + 1; k < i; k++) {
-          if (line[k] !== " " && line[k] !== "\t") {
-            onlyWhitespace = false;
-            break;
-          }
-        }
-        if (onlyWhitespace && charsSinceRegexStart <= 2) {
-          let j = i + 1;
-          while (j < line.length && (line[j] === " " || line[j] === "\t")) {
-            j++;
-          }
-          if (j < line.length && /[0-9;,)}\]\]]/.test(line[j])) {
-            stringState = StringState.None;
-            regexStartPos = -1;
-          }
-        }
-      } else if (/[;,)}\]\]]/.test(char)) {
-        stringState = StringState.None;
-        regexStartPos = -1;
-      }
-    }
-
-    if (stringState === StringState.None) {
-      for (const marker of patterns.singleLine) {
-        if (line.substring(i).startsWith(marker)) {
-          singleLineCommentPos.push(i);
-          break;
-        }
-      }
-
-      if (patterns.supportsMultiLine && multiLineStartPos === -1) {
-        if (line.substring(i).startsWith(patterns.multiLineStart)) {
-          multiLineStartPos = i;
-        }
-      }
-    }
-
-    i++;
-  }
-
-  if (multiLineStartPos !== -1) {
-    const beforeComment = line.substring(0, multiLineStartPos);
-    const endIndex = line.indexOf(
-      patterns.multiLineEnd,
-      multiLineStartPos + patterns.multiLineStart.length,
-    );
-
-    if (endIndex !== -1) {
-      const commentText = line.substring(
-        multiLineStartPos,
-        endIndex + patterns.multiLineEnd.length,
-      );
-      const afterComment = line.substring(
-        endIndex + patterns.multiLineEnd.length,
-      );
-
-      if (isEslintComment(commentText)) {
-        return {
-          line: line.trimEnd(),
-          inMultiLineComment: false,
-          isEmpty: line.trim().length === 0,
-        };
-      }
-
-      const result = (beforeComment + afterComment).trimEnd();
-      return {
-        line: result,
-        inMultiLineComment: false,
-        isEmpty: result.length === 0,
-      };
-    } else {
-      const commentText = line.substring(multiLineStartPos);
-      if (isEslintComment(commentText)) {
-        return {
-          line: line.trimEnd(),
-          inMultiLineComment: true,
-          isEmpty: line.trim().length === 0,
-        };
-      }
-
-      const result = beforeComment.trimEnd();
-      return {
-        line: result,
-        inMultiLineComment: true,
-        isEmpty: result.length === 0,
-      };
-    }
-  }
-
-  if (singleLineCommentPos.length > 0) {
-    const commentStart = singleLineCommentPos[0];
-
-    for (const marker of patterns.singleLine) {
-      if (line.substring(commentStart).startsWith(marker)) {
-        const commentText = line.substring(commentStart + marker.length);
-        if (isEslintComment(commentText)) {
-          return {
-            line: line.trimEnd(),
-            inMultiLineComment: false,
-            isEmpty: line.trim().length === 0,
-          };
-        }
-        break;
-      }
-    }
-
-    const result = line.substring(0, commentStart).trimEnd();
-    return {
-      line: result,
-      inMultiLineComment: false,
-      isEmpty: result.length === 0,
-    };
-  }
-
-  return { line, inMultiLineComment: false, isEmpty: false };
 }

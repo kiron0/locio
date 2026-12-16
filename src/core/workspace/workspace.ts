@@ -93,34 +93,63 @@ function readLernaPatterns(filePath: string): string[] {
   }
 }
 
-function resolveWorkspaceGlobs(rootDir: string, patterns: string[]): string[] {
+function isInsideRoot(rootDir: string, candidate: string): boolean {
+  const relative = path.relative(rootDir, candidate);
+  return (
+    relative !== ".." &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+function isSafeWorkspacePattern(pattern: string): boolean {
+  if (!pattern || pattern.includes("\0") || path.isAbsolute(pattern)) {
+    return false;
+  }
+  return !pattern.split(/[\\/]+/).includes("..");
+}
+
+function resolveWorkspaceGlobs(
+  rootDir: string,
+  rawPatterns: unknown[],
+): string[] {
+  const patterns = rawPatterns
+    .filter((pattern): pattern is string => typeof pattern === "string")
+    .map((pattern) => pattern.trim().replace(/^\.\//, ""));
+  const negated = patterns
+    .filter((pattern) => pattern.startsWith("!"))
+    .map((pattern) => pattern.slice(1))
+    .filter(isSafeWorkspacePattern);
   const dirs: string[] = [];
 
   for (const pattern of patterns) {
-    if (pattern.startsWith("!")) continue;
+    if (pattern.startsWith("!") || !isSafeWorkspacePattern(pattern)) continue;
 
     try {
       const matches = fastGlob.sync(pattern, {
         cwd: rootDir,
         onlyDirectories: true,
         absolute: true,
-        ignore: ["**/node_modules/**"],
+        followSymbolicLinks: false,
+        ignore: ["**/node_modules/**", ...negated],
       });
 
       for (const match of matches) {
-        const pkgJson = path.join(match, "package.json");
-        if (fs.existsSync(pkgJson)) {
+        if (!isInsideRoot(rootDir, match)) continue;
+        if (fs.existsSync(path.join(match, "package.json"))) {
           dirs.push(match);
         }
       }
     } catch {
       const literalPath = path.resolve(rootDir, pattern);
-      if (
-        fs.existsSync(literalPath) &&
-        fs.statSync(literalPath).isDirectory()
-      ) {
-        dirs.push(literalPath);
-      }
+      try {
+        if (
+          isInsideRoot(rootDir, literalPath) &&
+          fs.statSync(literalPath).isDirectory()
+        ) {
+          dirs.push(literalPath);
+        }
+      } catch {}
     }
   }
 

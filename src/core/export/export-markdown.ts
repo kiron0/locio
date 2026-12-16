@@ -13,6 +13,17 @@ import {
   isMultiTargetScan,
 } from "./export-utils.js";
 
+function mdCell(value: string | number): string {
+  return String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/\|/g, "\\|")
+    .replace(/[\r\n]+/g, " ");
+}
+
+function mdCode(value: string): string {
+  return `\`${value.replace(/`/g, "'").replace(/[\r\n]+/g, " ")}\``;
+}
+
 export function buildMarkdownOutput(summary: Summary, args: Args): string {
   const projectType = !isMultiTargetScan(args)
     ? detectProjectType(args.directory)
@@ -81,7 +92,7 @@ export function buildMarkdownOutput(summary: Summary, args: Args): string {
       const wasted = group.lines * (group.files.length - 1);
       md += `### ${group.files.length} copies (${group.lines} lines each, ${wasted} lines wasted)\n\n`;
       for (const f of group.files) {
-        md += `- \`${f.fullPath}\`\n`;
+        md += `- ${mdCode(f.fullPath)}\n`;
       }
       md += `\n`;
     }
@@ -99,7 +110,7 @@ export function buildMarkdownOutput(summary: Summary, args: Args): string {
     if (summary.exclusions.examples.length > 0) {
       md += `\n### Examples\n\n`;
       for (const example of summary.exclusions.examples) {
-        md += `- \`${example.path.replace(/`/g, "\\`")}\` — ${example.reason}\n`;
+        md += `- ${mdCode(example.path)} — ${example.reason}\n`;
       }
     }
     if (summary.exclusions.omitted > 0) {
@@ -145,7 +156,7 @@ export function buildMarkdownOutput(summary: Summary, args: Args): string {
       const codeLines = summary.code_lines_by_extension?.[ext] || 0;
       const commentLines = summary.comment_lines_by_extension?.[ext] || 0;
 
-      md += `| \`${ext}\` | ${files} |`;
+      md += `| ${mdCode(ext)} | ${files} |`;
       if (!args.lines_only) {
         md += ` ${formatSize(size)} |`;
       }
@@ -190,7 +201,7 @@ export function buildMarkdownOutput(summary: Summary, args: Args): string {
       md += `\n`;
 
       for (const f of files) {
-        md += `| ${f.name} | \`${f.extension}\` | ${formatSize(f.size)} |`;
+        md += `| ${mdCell(f.name)} | ${mdCode(f.extension)} | ${formatSize(f.size)} |`;
         if (!args.files_only && f.lines !== null) {
           md += ` ${f.lines} |`;
           if (args.comments || args.show_stats) {
@@ -222,7 +233,7 @@ export function buildMarkdownOutput(summary: Summary, args: Args): string {
     }
     md += `\n`;
     for (const file of topFiles) {
-      md += `| ${formatSize(file.size)} | ${file.name} | \`${file.extension}\` |`;
+      md += `| ${formatSize(file.size)} | ${mdCell(file.name)} | ${mdCode(file.extension)} |`;
       if (!args.files_only && file.lines !== null) {
         md += ` ${file.lines} |`;
       }
@@ -245,7 +256,7 @@ export function buildMarkdownOutput(summary: Summary, args: Args): string {
     }
     md += `\n`;
     for (const dir of topDirs) {
-      md += `| ${dir.fileCount} | ${dir.directory} | ${formatSize(dir.totalSize)} |`;
+      md += `| ${dir.fileCount} | ${mdCell(dir.directory)} | ${formatSize(dir.totalSize)} |`;
       if (!args.files_only) {
         md += ` ${dir.totalLines} |`;
       }

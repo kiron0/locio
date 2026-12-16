@@ -69,9 +69,10 @@ export function buildHtmlOutput(summary: Summary, args: Args): string {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LocIO Report - ${escapeHtml(displayDirectory(args))}</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script type="text/javascript" src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <meta name="referrer" content="no-referrer">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" crossorigin="anonymous"></script>
   <style>
     * {
       margin: 0;
@@ -569,7 +570,9 @@ export function buildHtmlOutput(summary: Summary, args: Args): string {
               const fileToDir = new Map<string, string>();
 
               for (const detail of summary.details) {
-                const normalizedDir = detail.directory.replace(/\\/g, "/");
+                const normalizedDir = detail.directory
+                  .replace(/\\/g, "/")
+                  .replace(/^\/+/, "");
 
                 if (!dirStats[normalizedDir]) {
                   dirStats[normalizedDir] = {
@@ -628,33 +631,22 @@ export function buildHtmlOutput(summary: Summary, args: Args): string {
                     };
               }
 
-              const sortedDirsByDepth = Array.from(dirSet).sort((a, b) => {
-                const depthA = a.split("/").filter((p) => p).length;
-                const depthB = b.split("/").filter((p) => p).length;
-                return depthB - depthA;
-              });
+              const depthOf = (dir: string) =>
+                dir.split("/").filter((p) => p).length;
+              const sortedDirsByDepth = Array.from(dirSet).sort(
+                (a, b) => depthOf(b) - depthOf(a),
+              );
 
               for (const dir of sortedDirsByDepth) {
-                const dirPath = dir === "" ? "" : dir + "/";
-
-                for (const childDir of sortedDirsByDepth) {
-                  if (childDir === dir) continue;
-
-                  const childParts = childDir.split("/").filter((p) => p);
-                  const dirParts = dir.split("/").filter((p) => p);
-
-                  if (
-                    childParts.length === dirParts.length + 1 &&
-                    (dir === "" || childDir.startsWith(dirPath))
-                  ) {
-                    const childStats = aggregatedDirStats[childDir];
-                    if (childStats) {
-                      aggregatedDirStats[dir].fileCount += childStats.fileCount;
-                      aggregatedDirStats[dir].totalSize += childStats.totalSize;
-                      aggregatedDirStats[dir].totalLines +=
-                        childStats.totalLines;
-                    }
-                  }
+                const separator = dir.lastIndexOf("/");
+                if (separator <= 0) continue;
+                const parentDir = dir.slice(0, separator);
+                const parentStats = aggregatedDirStats[parentDir];
+                const childStats = aggregatedDirStats[dir];
+                if (parentStats && childStats) {
+                  parentStats.fileCount += childStats.fileCount;
+                  parentStats.totalSize += childStats.totalSize;
+                  parentStats.totalLines += childStats.totalLines;
                 }
               }
 
@@ -701,7 +693,9 @@ export function buildHtmlOutput(summary: Summary, args: Args): string {
                 .slice(0, 100);
 
               for (const detail of filesToShow) {
-                const normalizedDir = detail.directory.replace(/\\/g, "/");
+                const normalizedDir = detail.directory
+                  .replace(/\\/g, "/")
+                  .replace(/^\/+/, "");
                 const filePath = path.join(detail.directory, detail.name);
                 const id = `file_${nodeId++}`;
                 fileToId.set(filePath, id);
@@ -1028,9 +1022,10 @@ export function buildHtmlOutput(summary: Summary, args: Args): string {
       summary.details && summary.details.length > 0
         ? (() => {
             const treemapFileData = summary.details.map((d) => ({
-              path: (d.directory + "/" + d.name)
-                .replace(/\\\\/g, "/")
-                .replace(/\\/g, "/"),
+              path: (d.directory === "."
+                ? d.name
+                : d.directory + "/" + d.name
+              ).replace(/\\/g, "/"),
               lines: d.lines || 0,
               size: d.size,
               ext: d.extension,
