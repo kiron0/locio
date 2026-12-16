@@ -28,7 +28,7 @@
 
 ## Quick Start
 
-### Installation
+LocIO requires Node.js 22.12.0 or later.
 
 ### Run with npx (no global install)
 
@@ -88,8 +88,8 @@ locio --include-ext rs,ts,js --stats
 # Export report in JSON format
 locio --stats --export json
 
-# Count comments separately
-locio --comments --stats
+# Comment counts are included by default
+locio --stats
 
 # Remove comments from TypeScript files
 locio --rm-comments ts --dry-run
