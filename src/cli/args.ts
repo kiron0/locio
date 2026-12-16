@@ -286,7 +286,7 @@ export function createCommand(): Command {
     .option("--no-comments", "Disable comment counting (enabled by default)")
     .option(
       "--code-vs-comments",
-      "Show code vs comments ratio (automatically enables --comments)",
+      "Show code vs comments ratio (automatically enables comment counting)",
     )
     .option(
       "--rm-comments [extensions]",
