@@ -497,6 +497,8 @@ interface LineSpec {
 }
 
 const SIMPLE_STRING = /"[^"\\#]*"|'[^'\\#]*'/g;
+const QUOTED = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
+const TRAILING_HASH = /\s#(?!\{)/;
 const BLOCK_SCALAR = /(?:^|[\s:-])[|>][-+0-9]*[ \t]*(?:#.*)?$/;
 
 function createLineScanner(spec: LineSpec): FindSpans {
@@ -547,19 +549,14 @@ function createLineScanner(spec: LineSpec): FindSpans {
       isContinued = text.endsWith("\\");
       if (!spec.allowTrailing) continue;
 
-      const hash = text.search(/\s#(?!\{)/);
+      const hash = text.search(TRAILING_HASH);
       const code = (hash === -1 ? text : text.slice(0, hash)).replace(
         SIMPLE_STRING,
         "",
       );
       if (spec.blockScalars && BLOCK_SCALAR.test(text)) blockIndent = indent;
-      if (hash === -1) {
-        if (/["'`]/.test(code.replace(/\w'\w/g, ""))) {
-          const isClosed = /(["'`]).*\1/.test(code);
-          if (!isClosed) ambiguous();
-        }
-        continue;
-      }
+      if (hasOpenQuote(text)) ambiguous();
+      if (hash === -1) continue;
       if (wasContinued || isContinued || /["'`/%\\?$]/.test(code)) continue;
       spans.push({ start: lineStart + hash + 1, end: lineStart + text.length });
     }
@@ -567,6 +564,11 @@ function createLineScanner(spec: LineSpec): FindSpans {
     if (heredocs.length > 0) ambiguous();
     return spans;
   };
+}
+
+function hasOpenQuote(text: string): boolean {
+  const bare = text.replace(/\w'(?=\w)/g, ",").replace(QUOTED, ",");
+  return /["'`]/.test(bare.split(TRAILING_HASH, 1)[0]);
 }
 
 const lineOnly = (marker: RegExp, options?: Partial<LineSpec>): FindSpans =>
@@ -640,6 +642,7 @@ const FINDERS: Array<[string, FindSpans]> = [
       line: SLASHES,
       block: C_BLOCK,
       quotes: "\"'`",
+      risky: /^[ \t]*(?:import[ \t]*\(?[ \t]*)?"C"/m,
     }),
   ],
   [
@@ -951,7 +954,7 @@ const FINDERS: Array<[string, FindSpans]> = [
       allowTrailing: true,
       heredocs: HEREDOC_START,
       risky:
-        /%[qQwWiIrsx]?(?:\([^)#\n]*[#\n]|\[[^\]#\n]*[#\n]|\{[^}#\n]*[#\n]|<[^>#\n]*[#\n])|%[qQwWiIrsx][|!/]|[=(,~]\s*\/[ \t]*$|^[^/#\n]*[^/\s][^/\n]*\/[imounse]*x[imxounse]*\b[^/\n]*$|^=begin\b|^__END__/m,
+        /%[qQwWiIrsx]?(?:\([^)#\n]*[#\n]|\[[^\]#\n]*[#\n]|\{[^}#\n]*[#\n]|<[^>#\n]*[#\n])|%[qQwWiIrsx][|!/]|[=(,~]\s*\/(?:\\.|[^/\\\n])*$|^[^/#\n]*[^/\s][^/\n]*\/[imounse]*x[imxounse]*\b[^/\n]*$|^=begin\b|^__END__/m,
     }),
   ],
   [

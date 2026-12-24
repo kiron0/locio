@@ -4,7 +4,7 @@ Published versions link to their source on GitHub. Release dates use Dhaka time 
 
 ## [1.1.2] - 2026-12-24
 
-- Fix `--rm-comments` deleting code. It now understands multi-line strings, heredocs, JSX text, raw strings and nested comments, and leaves a file unchanged when it cannot tell comments from code.
+- Fix `--rm-comments` deleting code. It now understands multi-line strings, heredocs, JSX text, raw strings and nested comments, and leaves a file unchanged when it cannot tell comments from code. Go files that use cgo are also left unchanged.
 - Fix `--watch --export` rescanning forever after a single change.
 - Match `--exclude` patterns against paths inside the scanned directory, so a parent folder with the same name no longer hides every file.
 - Verify the chart scripts loaded by HTML reports.

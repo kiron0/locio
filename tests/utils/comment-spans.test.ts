@@ -110,6 +110,24 @@ describe("comment removal", () => {
     ["graphql/unknown", "a.graphql", "# keep\n"],
     ["kotlin tmpl", "a.kt", 'val a = """\n// ${"x"} keep\n"""\n'],
     ["ruby regex", "n.rb", "x = /\n  #{y}\n/x\n"],
+    ["ruby open regex", "n2.rb", "x = /^ # keep\n  ruby # keep\n/x.match(y)\n"],
+    [
+      "go cgo block",
+      "c1.go",
+      'package a\n\n/*\n#include <stdio.h>\n*/\nimport "C"\n',
+    ],
+    [
+      "go cgo lines",
+      "c2.go",
+      'package a\n\n// #cgo LDFLAGS: -lm\nimport "C"\n\n//export Foo\nfunc Foo() {}\n',
+    ],
+    [
+      "go cgo group",
+      "c3.go",
+      'package a\n\nimport (\n\t"fmt"\n\t// #include <a.h>\n\t"C"\n)\n',
+    ],
+    ["yaml escaped quote", "q1.yml", 'a: "say \\"hi\n  # keep"\nb: 1\n'],
+    ["yaml quoted hash", "q2.yml", 'a: "x # keep\n  # keep"\nb: 1\n'],
   ])("never changes code: %s", (_, name, source) => {
     expect(strip(name, source).output).toBe(source);
   });
@@ -128,6 +146,12 @@ describe("comment removal", () => {
     ["a3.py", "# x\na = 1 # y\n", "a = 1\n"],
     ["a4.sh", "#!/bin/sh\n# x\necho 1 # y\n", "#!/bin/sh\necho 1\n"],
     ["a5.yml", "# x\na: 1 # y\n", "a: 1\n"],
+    [
+      "a5b.yml",
+      "# x\na: \"b\\n\" # don't\nc: it's 'd'\n",
+      "a: \"b\\n\" # don't\nc: it's 'd'\n",
+    ],
+    ["a8b.go", 's := "C" // x\n', 's := "C"\n'],
     ["A6.java", "/** d */\nint a; // x\n", "int a;\n"],
     ["a7.rs", "let a = 1; // x\n", "let a = 1;\n"],
     ["a8.go", "a := 1 // x\n", "a := 1\n"],
