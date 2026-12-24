@@ -5,13 +5,14 @@
 ## Features
 
 - **Count files and lines** recursively in directories
-- **Interactive home page** - friendly menu when run without arguments
+- **Multiple directories** - scan several paths in one command
+- **Workspace support** - find and scan npm, Yarn and pnpm packages with `--workspaces`
 - **Extensive filtering** - patterns, extensions, directories, file names
 - **Multiple extensions** - comma-separated extension lists (e.g., `rs,ts,js`)
 - **Size filtering** - exclude files by minimum/maximum size
 - **Binary detection** - automatically exclude binary files
 - **Comment analysis** - count comment lines separately (full-line and inline)
-- **Remove comments** - automatically remove comments from code files
+- **Remove comments** - strip comments from code files, leaving a file unchanged when it cannot be edited safely
 - **Safe comment previews** - inspect comment removal with `--dry-run`
 - **Pipe-friendly output** - stream any report format with `--stdout`
 - **Explain exclusions** - see why candidate files were skipped
@@ -23,6 +24,7 @@
 - **Export reports** - save results in multiple formats: `txt`, `json`, `csv`, `tsv`, `markdown`, `html`
 - **Watch mode** - automatically rescan on file changes
 - **Top files/dirs** - show largest files and directories with most files
+- **Duplicate detection** - find files with identical content using `--duplicates`
 - **Fast and efficient** - built with TypeScript
 - **Rich statistics** - detailed breakdown by file extension and directory
 
@@ -45,7 +47,7 @@ npm install -g locio
 ### Your First Count
 
 ```bash
-# Count files and lines in current directory (shows interactive menu)
+# Count files and lines in current directory
 locio
 
 # Count in specific directory
@@ -64,7 +66,7 @@ The documentation includes:
 - Complete CLI reference
 - All filtering options and patterns
 - Advanced examples and use cases
-- Export format specifications (JSON, CSV, TSV)
+- Export format specifications (JSON, CSV, TSV, Markdown, HTML)
 - Best practices and tips
 
 ## Basic CLI Usage
@@ -120,7 +122,7 @@ locio --include-ext ts,tsx --exclude-dir node_modules
 # Count with size limits and binary exclusion
 locio --max-size 5MB --no-binary --stats
 
-# Export JSON report (writes to LocIO-report.json)
+# Export JSON report (writes to reports/LocIO-report.json)
 locio --stats --export json
 
 # Count comments and show code vs comments ratio
@@ -137,7 +139,32 @@ locio --no-gitignore --explain
 locio --stats --top-files 10
 
 # Watch mode with statistics
-locio --watch
+locio --watch --stats
+```
+
+## Removing comments
+
+`--rm-comments` edits files in place, so preview the changes first:
+
+```bash
+locio src --rm-comments ts,tsx --dry-run
+```
+
+Run the same command without `--dry-run` to apply them.
+
+- **Strings stay intact.** Comment markers inside multi-line strings, heredocs, JSX text and raw strings are treated as code.
+- **Unclear files are skipped.** If LocIO cannot tell comments from code, it leaves the file unchanged and says so. Go files that use cgo are always skipped.
+- **Directives are kept**, including license headers, `eslint-disable`, `@ts-ignore` and `//go:build`.
+- **Documents and config files are never edited**, including Markdown, JSON, YAML, TOML and HTML.
+
+List each extension you want: `ts` does not include `tsx`. `--rm-comments` cannot be combined with `--watch`.
+
+## Matching paths
+
+`--exclude` takes a regular expression and matches it against each file's path inside the scanned directory. Parent folders are not considered. This skips the top-level `logs` folder:
+
+```bash
+locio --exclude "^logs/"
 ```
 
 ## Automation exit codes
@@ -145,6 +172,10 @@ locio --watch
 - `0` — completed successfully
 - `1` — fatal error; no usable scan completed
 - `2` — partial result; one or more targets/files failed
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
 ---
 
