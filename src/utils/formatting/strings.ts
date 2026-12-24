@@ -14,3 +14,7 @@ export function formatSize(size: number): string {
     return `${sizeFloat.toFixed(2)} ${UNITS[unitIdx]}`;
   }
 }
+
+export function toDisplayText(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?");
+}

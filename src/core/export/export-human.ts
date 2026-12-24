@@ -1,6 +1,6 @@
 import chalk from "chalk";
 import type { Args } from "../../cli/args.js";
-import { formatSize } from "../../utils/formatting/index.js";
+import { formatSize, toDisplayText } from "../../utils/formatting/index.js";
 import type { Summary } from "../types.js";
 import {
   displayDirectory,
@@ -55,7 +55,27 @@ function formatExclusionReport(summary: Summary): string {
   return out;
 }
 
-export function buildHumanReport(summary: Summary, args: Args): string {
+function toDisplaySummary(summary: Summary): Summary {
+  return {
+    ...summary,
+    details: summary.details.map((detail) => ({
+      ...detail,
+      directory: toDisplayText(detail.directory),
+      name: toDisplayText(detail.name),
+      extension: toDisplayText(detail.extension),
+    })),
+    duplicate_groups: summary.duplicate_groups?.map((group) => ({
+      ...group,
+      files: group.files.map((file) => ({
+        ...file,
+        fullPath: toDisplayText(file.fullPath),
+      })),
+    })),
+  };
+}
+
+export function buildHumanReport(rawSummary: Summary, args: Args): string {
+  const summary = toDisplaySummary(rawSummary);
   let out = "";
 
   if (args.quiet) {
@@ -277,7 +297,8 @@ export function buildHumanReport(summary: Summary, args: Args): string {
   return out;
 }
 
-export function humanReport(summary: Summary, args: Args): void {
+export function humanReport(rawSummary: Summary, args: Args): void {
+  const summary = toDisplaySummary(rawSummary);
   if (args.quiet) {
     process.stdout.write(formatQuietOutput(summary, args));
     return;

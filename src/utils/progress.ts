@@ -1,3 +1,4 @@
+import { toDisplayText } from "./formatting/strings.js";
 import chalk from "chalk";
 
 export class ThrottledProgressBar {
@@ -83,7 +84,7 @@ export class ProgressBar {
     this.current = current;
     this.errors = errors;
     if (currentFile) {
-      this.currentFile = currentFile;
+      this.currentFile = toDisplayText(currentFile);
     }
 
     const now = Date.now();
