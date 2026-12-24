@@ -356,7 +356,10 @@ export function parseArgs(argv?: string[]): Args {
     no_binary: options["binary"] === false,
     ignore_case: (options["ignoreCase"] as boolean) || false,
     quiet: (options["quiet"] as boolean) || false,
-    export: options["export"] as OutputFormat | OutputFormat[] | undefined,
+    export:
+      options["export"] === true
+        ? OutputFormat.Human
+        : (options["export"] as OutputFormat | OutputFormat[] | undefined),
     export_path: options["exportPath"] as string | undefined,
     stdout: options["stdout"] as OutputFormat | undefined,
     explain: (options["explain"] as boolean) || false,
@@ -444,7 +447,7 @@ export function parseArgs(argv?: string[]): Args {
     args.comments = true;
   }
 
-  if (args.dry_run && !args.rm_comments) {
+  if (explicitCliKeys.has("dry_run") && !args.rm_comments) {
     throw new InvalidArgumentError("--dry-run requires --rm-comments");
   }
 

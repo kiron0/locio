@@ -96,6 +96,20 @@ export function getMatchDirectory(
   return toPosixPath(relative);
 }
 
+function matchesPath(
+  pattern: RegExp,
+  filePath: string,
+  matchRoot: string | undefined,
+): boolean {
+  if (!matchRoot) return pattern.test(filePath);
+  const relative = path.relative(matchRoot, filePath);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    return pattern.test(filePath);
+  }
+  const posixPath = toPosixPath(relative);
+  return pattern.test(posixPath) || pattern.test(`/${posixPath}`);
+}
+
 export interface FilterPatterns {
   exclude_patterns: RegExp[];
   exclude_extensions: string[];
@@ -252,7 +266,6 @@ export function getFileExclusionReason(
   patterns: FilterPatterns,
   stats?: fs.Stats,
 ): ExclusionReason | null {
-  const pathStr = filePath;
   const fileName = path.basename(filePath);
 
   if (REPORT_FILE_NAME.test(fileName)) {
@@ -260,12 +273,18 @@ export function getFileExclusionReason(
   }
 
   if (patterns.combined_exclude_patterns) {
-    if (patterns.combined_exclude_patterns.test(pathStr)) {
+    if (
+      matchesPath(
+        patterns.combined_exclude_patterns,
+        filePath,
+        patterns.match_root,
+      )
+    ) {
       return "exclude-pattern";
     }
   } else {
     for (const pattern of patterns.exclude_patterns) {
-      if (pattern.test(pathStr)) {
+      if (matchesPath(pattern, filePath, patterns.match_root)) {
         return "exclude-pattern";
       }
     }

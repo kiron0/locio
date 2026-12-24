@@ -80,7 +80,7 @@ export class WatchCache {
 let watchCache: WatchCache | null = null;
 
 const WATCH_IGNORED_DIRECTORIES = new Set([".git", "node_modules"]);
-const REPORT_FILE_PATTERN = /^LocIO-report\./;
+const REPORT_FILE_PATTERN = /^\.?LocIO-report\./;
 
 export function isIgnoredWatchPath(relativePath: string): boolean {
   const segments = relativePath.split(/[\\/]+/);
@@ -151,7 +151,7 @@ export function collectWatchSnapshot(rootDir: string): Map<string, number> {
     }
 
     const resolvedPath = path.resolve(entryPath);
-    snapshot.set(resolvedPath, stats.mtimeMs);
+    snapshot.set(resolvedPath, stats.isDirectory() ? 0 : stats.mtimeMs);
 
     if (
       !stats.isDirectory() ||

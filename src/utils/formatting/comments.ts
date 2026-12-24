@@ -1,6 +1,11 @@
 import * as fs from "fs";
 import * as path from "path";
 import { splitContentIntoLines } from "../files.js";
+import {
+  AmbiguousSyntaxError,
+  getCommentFinder,
+  type Span,
+} from "./comment-spans.js";
 
 export interface CommentStats {
   totalLines: number;
@@ -12,7 +17,12 @@ export interface CommentStats {
 }
 
 export type CommentRemovalSkipReason =
-  "unsupported-language" | "not-text" | "not-utf8" | "symlink" | "hardlink";
+  | "unsupported-language"
+  | "ambiguous-syntax"
+  | "not-text"
+  | "not-utf8"
+  | "symlink"
+  | "hardlink";
 
 export interface CommentRemovalResult {
   success: boolean;
@@ -33,7 +43,6 @@ interface CommentPatterns {
   singleQuoteStrings: boolean;
   rustLifetimes: boolean;
   transposeQuote: boolean;
-  removable: boolean;
 }
 
 type PatternSpec = Partial<
@@ -106,7 +115,6 @@ const LANGUAGE_SPECS: Array<[string[], PatternSpec]> = [
       boundaryMarkers: ["//"],
       multiLineStart: "/*",
       multiLineEnd: "*/",
-      removable: false,
     },
   ],
   [["sql"], { singleLine: ["--"], multiLineStart: "/*", multiLineEnd: "*/" }],
@@ -126,10 +134,7 @@ const LANGUAGE_SPECS: Array<[string[], PatternSpec]> = [
   ],
   [["erl", "hrl"], { singleLine: ["%"] }],
   [["vhd", "vhdl"], { singleLine: ["--"] }],
-  [
-    ["m", "matlab"],
-    { singleLine: ["%"], transposeQuote: true, removable: false },
-  ],
+  [["m", "matlab"], { singleLine: ["%"], transposeQuote: true }],
   [["ps1", "psm1"], HASH_STYLE],
   [["bat", "cmd"], { singleLine: ["::"], lineStartMarkers: ["::"] }],
   [["vbs"], { singleLine: ["'"] }],
@@ -151,16 +156,12 @@ const LANGUAGE_SPECS: Array<[string[], PatternSpec]> = [
       singleQuoteStrings: false,
     },
   ],
-  [
-    ["vue", "svelte", "astro"],
-    { ...C_STYLE, boundaryMarkers: ["//"], removable: false },
-  ],
+  [["vue", "svelte", "astro"], { ...C_STYLE, boundaryMarkers: ["//"] }],
 ];
 
 const DEFAULT_SPEC: PatternSpec = {
   singleLine: ["//", "#", "--"],
   boundaryMarkers: ["//", "#", "--"],
-  removable: false,
 };
 
 function buildPatterns(spec: PatternSpec): CommentPatterns {
@@ -179,7 +180,6 @@ function buildPatterns(spec: PatternSpec): CommentPatterns {
     singleQuoteStrings: spec.singleQuoteStrings ?? true,
     rustLifetimes: spec.rustLifetimes ?? false,
     transposeQuote: spec.transposeQuote ?? false,
-    removable: spec.removable ?? true,
   };
 }
 
@@ -192,10 +192,13 @@ for (const [keys, spec] of LANGUAGE_SPECS) {
 }
 const DEFAULT_PATTERNS = buildPatterns(DEFAULT_SPEC);
 
-function getCommentPatterns(filePath: string): CommentPatterns {
+function getLanguageKey(filePath: string): string {
   const extension = path.extname(filePath).toLowerCase().replace(/^\./, "");
-  const key = extension || path.basename(filePath).toLowerCase();
-  return PATTERNS_BY_LANGUAGE.get(key) ?? DEFAULT_PATTERNS;
+  return extension || path.basename(filePath).toLowerCase();
+}
+
+function getCommentPatterns(filePath: string): CommentPatterns {
+  return PATTERNS_BY_LANGUAGE.get(getLanguageKey(filePath)) ?? DEFAULT_PATTERNS;
 }
 
 enum StringState {
@@ -211,11 +214,6 @@ enum StringState {
 interface ScanState {
   inBlock: boolean;
   stringState: StringState;
-}
-
-interface Span {
-  start: number;
-  end: number;
 }
 
 interface LineScan {
@@ -572,12 +570,12 @@ export function countLinesWithComments(
 }
 
 const DIRECTIVE_COMMENT =
-  /^\s*(?:eslint|@eslint|global\s|globals\s|exported\s|jshint|jscs:|@ts-|<reference|<amd-|@jsx|@flow|@noflow|@format|@license|@preserve|@cc_on|[#@]__PURE__|#__NO_SIDE_EFFECTS__|webpack[A-Z]|@vite-ignore|prettier-ignore|biome-ignore|deno-|dprint-ignore|istanbul\s|c8\s|v8\s|svelte-ignore|go:|\+build|nolint|lint:|noqa|type:|pyright:|mypy:|pylint:|fmt:|isort:|ruff:|-\*-|vim:|frozen_string_literal|encoding[:=]|coding[:=]|rubocop:|shellcheck\s|syntax=|escape=|check=|swiftlint:|NOSONAR|@jest-environment|@vitest-environment)/i;
+  /^\s*(?:eslint|@eslint|global\s|globals\s|exported\s|jshint|jscs:|@ts-|<reference|<amd-|@jsx|@flow|@noflow|@format|@license|@preserve|@cc_on|[#@]__PURE__|#__NO_SIDE_EFFECTS__|webpack[A-Z]|@vite-ignore|prettier-ignore|biome-ignore|deno-|dprint-ignore|istanbul\s|c8\s|v8\s|svelte-ignore|go:|\+build|nolint|lint:|noqa|type:|pyright:|mypy:|pylint:|fmt:|isort:|ruff:|-\*-|vim:|frozen_string_literal|typed:|shareable_constant_value|encoding[:=]|coding[:=]|rubocop:|shellcheck\s|syntax=|escape=|check=|swiftlint:|NOSONAR|@jest-environment|@vitest-environment)/i;
 
 const LEADING_MARKER = /^(?:\/\/\/?|\/\*\*?|<!--|--|#|%|;+|::|')/;
 
 function isDirectiveComment(commentText: string): boolean {
-  if (commentText.startsWith("/*!")) return true;
+  if (/^\/\*[!+]/.test(commentText)) return true;
   if (/^\/\*\*?[\s*]*@(?:license|preserve)\b/.test(commentText)) return true;
   if (/^\/\*[\s\S]*@license\b/.test(commentText)) return true;
   return DIRECTIVE_COMMENT.test(commentText.replace(LEADING_MARKER, ""));
@@ -614,49 +612,14 @@ function splitWithLineEndings(contents: string): SourceLine[] {
   return lines;
 }
 
-function collectCommentSpans(
-  contents: string,
-  lines: SourceLine[],
-  patterns: CommentPatterns,
-): Span[] {
-  const spans: Span[] = [];
-  let state: ScanState = { inBlock: false, stringState: StringState.None };
-  let openSpan: Span | null = null;
-
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
-    const sourceLine = lines[lineIndex];
-    const text = contents.slice(sourceLine.start, sourceLine.end);
-
-    if (isShebang(lineIndex, text)) continue;
-
-    const startedInBlock = state.inBlock;
-    const scan = scanLine(text, patterns, state);
-    state = scan.state;
-
-    scan.spans.forEach((span, index) => {
-      const absolute = {
-        start: sourceLine.start + span.start,
-        end: sourceLine.start + span.end,
-      };
-      if (index === 0 && startedInBlock && openSpan) {
-        openSpan.end = absolute.end;
-      } else {
-        spans.push(absolute);
-        openSpan = absolute;
-      }
-    });
-
-    if (!state.inBlock) {
-      openSpan = null;
-    }
-  }
-
-  return spans;
+function needsSeparator(before: string, after: string): boolean {
+  if (/[\w$]/.test(before) && /[\w$]/.test(after)) return true;
+  return before === after && /[-+*/<>=&|]/.test(before);
 }
 
-function stripComments(contents: string, patterns: CommentPatterns): string {
+function stripComments(contents: string, spans: Span[]): string {
   const lines = splitWithLineEndings(contents);
-  const removable = collectCommentSpans(contents, lines, patterns).filter(
+  const removable = spans.filter(
     (span) => !isDirectiveComment(contents.slice(span.start, span.end)),
   );
 
@@ -688,6 +651,12 @@ function stripComments(contents: string, patterns: CommentPatterns): string {
       const to = Math.min(span.end, line.end);
       text += contents.slice(cursor, from);
       cursor = Math.max(cursor, to);
+      if (
+        cursor < line.end &&
+        needsSeparator(text.at(-1) ?? "", contents[cursor])
+      ) {
+        text += " ";
+      }
       removedAny = true;
     }
 
@@ -715,8 +684,8 @@ export function removeCommentsFromFile(
   dryRun: boolean = false,
 ): CommentRemovalResult {
   try {
-    const patterns = getCommentPatterns(filePath);
-    if (!patterns.removable) {
+    const findComments = getCommentFinder(getLanguageKey(filePath));
+    if (!findComments) {
       return {
         success: true,
         commentsFound: false,
@@ -742,7 +711,7 @@ export function removeCommentsFromFile(
       return { success: true, commentsFound: false, skipped: "not-utf8" };
     }
 
-    const newContents = stripComments(contents, patterns);
+    const newContents = stripComments(contents, findComments(contents));
     if (newContents === contents) {
       return { success: true, commentsFound: false };
     }
@@ -751,7 +720,14 @@ export function removeCommentsFromFile(
       writeFileAtomically(filePath, newContents, linkStats.mode & 0o7777);
     }
     return { success: true, commentsFound: true };
-  } catch {
+  } catch (error) {
+    if (error instanceof AmbiguousSyntaxError) {
+      return {
+        success: true,
+        commentsFound: false,
+        skipped: "ambiguous-syntax",
+      };
+    }
     return { success: false, commentsFound: false };
   }
 }

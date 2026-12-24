@@ -2,6 +2,17 @@
 
 Published versions link to their source on GitHub. Release dates use Dhaka time (UTC+6).
 
+## [1.1.2] - 2026-12-24
+
+- Fix `--rm-comments` deleting code. It now understands multi-line strings, heredocs, JSX text, raw strings and nested comments, and leaves a file unchanged when it cannot tell comments from code. Go files that use cgo are also left unchanged.
+- Fix `dry_run` in the config file being ignored, which let `--rm-comments` change files when a preview was expected.
+- Fix `--export` failing when no format is given. It now saves a text report.
+- Fix `--watch --export` rescanning forever after a single change.
+- Match `--exclude` patterns against paths inside the scanned directory, so a parent folder with the same name no longer hides every file.
+- Verify the chart scripts loaded by HTML reports.
+- Replace terminal control codes in displayed file names.
+- Count files whose extension matches a built-in object name, such as `.constructor`.
+
 ## [1.1.1] - 2026-12-16
 
 - Apply nested `.gitignore` rules within their own directories and skip excluded directories during traversal.

@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createCommand, parseArgs } from "../../src/cli/args.js";
 import {
@@ -68,6 +70,25 @@ describe("CLI argument parsing", () => {
     expect(() => parseArgs([tempDir, "--dry-run"])).toThrow(
       /requires --rm-comments/,
     );
+  });
+
+  it("applies dry_run from a config file without blocking plain scans", () => {
+    fs.writeFileSync(
+      path.join(tempDir, ".lociorc.json"),
+      JSON.stringify({ dry_run: true }),
+    );
+
+    expect(parseArgs([tempDir, "--rm-comments"]).dry_run).toBe(true);
+    expect(() => parseArgs([tempDir])).not.toThrow();
+    expect(() => parseArgs([tempDir, "--dry-run"])).toThrow(
+      /requires --rm-comments/,
+    );
+  });
+
+  it("exports a text report when no format is given", () => {
+    expect(parseArgs([tempDir, "--export"]).export).toBe("human");
+    expect(parseArgs([tempDir, "--export", "--stats"]).export).toBe("human");
+    expect(parseArgs([tempDir]).export).toBeUndefined();
   });
 
   it("accepts force only with init", () => {

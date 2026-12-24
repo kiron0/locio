@@ -1,151 +1,118 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/kiron0/locio/main/images/icon.svg" alt="" width="96" height="96">
+
 # LocIO
 
-**A powerful CLI tool to count lines and files in directories with extensive filtering options.**
+See what your project is made of. LocIO counts files and lines by language, separates code from comments and blank lines, and saves the result as a report you can share.
 
-## Features
+[Website](https://locio.js.org) · [Get started](https://locio.js.org/get-started) · [CLI reference](https://locio.js.org/usage) · [Changelog](https://github.com/kiron0/locio/blob/main/CHANGELOG.md)
 
-- **Count files and lines** recursively in directories
-- **Interactive home page** - friendly menu when run without arguments
-- **Extensive filtering** - patterns, extensions, directories, file names
-- **Multiple extensions** - comma-separated extension lists (e.g., `rs,ts,js`)
-- **Size filtering** - exclude files by minimum/maximum size
-- **Binary detection** - automatically exclude binary files
-- **Comment analysis** - count comment lines separately (full-line and inline)
-- **Remove comments** - automatically remove comments from code files
-- **Safe comment previews** - inspect comment removal with `--dry-run`
-- **Pipe-friendly output** - stream any report format with `--stdout`
-- **Explain exclusions** - see why candidate files were skipped
-- **Config generator** - create `.lociorc.json` with `--init`
-- **Gitignore control** - bypass `.gitignore` rules when needed
-- **CI-ready exit codes** - distinguish success, fatal errors, and partial scans
-- **Project type detection** - automatically detects project type (Node.js, Rust, Python, etc.)
-- **Auto-excludes** - automatically applies common excludes based on detected project type
-- **Export reports** - save results in multiple formats: `txt`, `json`, `csv`, `tsv`, `markdown`, `html`
-- **Watch mode** - automatically rescan on file changes
-- **Top files/dirs** - show largest files and directories with most files
-- **Fast and efficient** - built with TypeScript
-- **Rich statistics** - detailed breakdown by file extension and directory
+[![npm version](https://img.shields.io/npm/v/locio.svg)](https://www.npmjs.com/package/locio)
+[![MIT license](https://img.shields.io/npm/l/locio.svg)](https://github.com/kiron0/locio/blob/main/LICENSE)
 
-## Quick Start
+</div>
 
-LocIO requires Node.js 22.12.0 or later.
+## Count a project in one command
 
-### Run with npx (no global install)
+Run it in any folder. LocIO works out the project type, follows your `.gitignore` and skips build folders, so the numbers are about your code.
+
+<img src="https://raw.githubusercontent.com/kiron0/locio/main/images/count.png" alt="LocIO counts 86 files and 10,750 lines in a Next.js project, with files, lines and size for each language" width="800">
+
+## Share it as a report
+
+`npx locio --stats --export html` saves a page with charts, tables, a folder graph and a treemap you can zoom. You can also export JSON, CSV, TSV, Markdown or plain text.
+
+<img src="https://raw.githubusercontent.com/kiron0/locio/main/images/report.png" alt="Part of the HTML report: a bar chart and a table of files, lines, code, comments and size by language" width="800">
+
+## Clear out old comments
+
+`--rm-comments` removes comments from your code. Add `--dry-run` to see which files would change before anything is written.
+
+<img src="https://raw.githubusercontent.com/kiron0/locio/main/images/comments.png" alt="A dry run lists four files that would have their comments removed" width="800">
+
+Text that only looks like a comment, such as a URL in a string or `//` in JSX, stays. So do license headers and directives like `eslint-disable`, `@ts-ignore` and `//go:build`. If LocIO cannot tell comments from code, it leaves the file alone and says so.
+
+## And the rest
+
+| Feature             | Details                                                                         |
+| ------------------- | ------------------------------------------------------------------------------- |
+| **Filters**         | Choose files by extension, name, folder, path, size or depth                    |
+| **Monorepos**       | Finds and scans npm, Yarn, pnpm and Lerna packages with `--workspaces`          |
+| **Several folders** | Pass more than one path and get a combined report                               |
+| **Duplicates**      | Finds files with the same content                                               |
+| **Largest files**   | Lists the biggest files, and the folders with the most files                    |
+| **Watch mode**      | Counts again when a file changes                                                |
+| **Skipped files**   | `--explain` tells you why a file was left out                                   |
+| **Scripts**         | `--stdout` prints clean JSON or CSV, and exit codes tell you when a scan failed |
+
+## Quick start
+
+You need Node.js 22.12 or newer.
 
 ```bash
 npx locio@latest
 ```
 
-### Install globally with npm
+To keep the command around:
 
 ```bash
 npm install -g locio
 ```
 
-### Your First Count
+## Commands
 
-```bash
-# Count files and lines in current directory (shows interactive menu)
-locio
+| Command                                | What it does                                    |
+| -------------------------------------- | ----------------------------------------------- |
+| `locio`                                | Count the current folder                        |
+| `locio src tests`                      | Count several folders together                  |
+| `locio --stats`                        | Add details by extension and folder             |
+| `locio --include-ext ts,tsx`           | Count only some file types                      |
+| `locio --exclude-dir fixtures`         | Leave out a folder                              |
+| `locio --exclude "^logs/"`             | Leave out paths that match a regular expression |
+| `locio --top-files 10`                 | Show the ten largest files                      |
+| `locio --code-vs-comments`             | Show the ratio of code to comments              |
+| `locio --duplicates`                   | Find files with the same content                |
+| `locio --workspaces`                   | Scan every package in a monorepo                |
+| `locio --export json,html`             | Save reports in the `reports` folder            |
+| `locio --stdout json --no-progress`    | Print JSON for another command                  |
+| `locio --rm-comments ts,tsx --dry-run` | Preview comment removal                         |
+| `locio --watch`                        | Count again on every change                     |
 
-# Count in specific directory
-locio /path/to/directory
+`--exclude` looks at the path inside the folder you scan, so `^logs/` matches only the top-level `logs` folder. [All options](https://locio.js.org/usage)
 
-# Count only TypeScript files (dot is optional: .ts or ts both work)
-locio --include-ext ts,tsx --stats
-```
+## Settings
 
-## Documentation
+`locio --init` creates `.lociorc.json`. Options you type on the command line win over the file.
 
-**[Full Documentation Available Here](https://locio.js.org)**
+| Setting              | Same as         | Purpose                                 |
+| -------------------- | --------------- | --------------------------------------- |
+| `include_extensions` | `--include-ext` | Count only these file types             |
+| `exclude_extensions` | `--exclude-ext` | Leave these file types out              |
+| `exclude_dirs`       | `--exclude-dir` | Leave these folders out                 |
+| `exclude_patterns`   | `--exclude`     | Leave out paths that match              |
+| `max_size`           | `--max-size`    | Skip files over a size, such as `"5MB"` |
+| `stats`              | `--stats`       | Always show the details                 |
+| `export`             | `--export`      | Always save a report, such as `"json"`  |
+| `dry_run`            | `--dry-run`     | Make `--rm-comments` a preview only     |
+| `export_path`        | `--export-path` | Folder for reports, inside the project  |
 
-The documentation includes:
+## Exit codes
 
-- Complete CLI reference
-- All filtering options and patterns
-- Advanced examples and use cases
-- Export format specifications (JSON, CSV, TSV)
-- Best practices and tips
+| Code | Meaning                                         |
+| ---- | ----------------------------------------------- |
+| `0`  | Everything was counted                          |
+| `1`  | Nothing usable was counted                      |
+| `2`  | Some folders or files failed, the rest are fine |
 
-## Basic CLI Usage
+## Before you rely on it
 
-```bash
-# Count files and lines
-locio
+- `--rm-comments` changes your files in place. Commit first, so you can undo it.
+- List every extension you want: `ts` does not include `tsx`.
+- Markdown, JSON, YAML, TOML, HTML and other document or config files never lose their comments. Go files that use cgo are skipped too.
+- A line with both code and a comment counts as code and as an inline comment, but only once in the total.
+- The HTML report loads its chart scripts from jsDelivr, so the charts need a connection.
 
-# Count only files
-locio --files-only
+## Links
 
-# Count only lines
-locio --lines-only
-
-# Exclude patterns
-locio --exclude ".*\.log$" --exclude-dir node_modules
-
-# Include only specific extensions (comma-separated, dots optional)
-locio --include-ext rs,ts,js --stats
-
-# Export report in JSON format
-locio --stats --export json
-
-# Comment counts are included by default
-locio --stats
-
-# Remove comments from TypeScript files
-locio --rm-comments ts --dry-run
-locio --rm-comments ts
-
-# Pipe JSON directly to another command
-locio --stdout json --no-progress | jq '.files'
-
-# Explain exclusions
-locio --explain
-
-# Create a starter configuration
-locio --init
-
-# Watch directory for changes
-locio --watch
-```
-
-## Quick Example
-
-```bash
-# Count TypeScript source files with statistics
-locio --include-ext ts,tsx --stats
-
-# Count TypeScript files excluding node_modules (multiple extensions supported)
-locio --include-ext ts,tsx --exclude-dir node_modules
-
-# Count with size limits and binary exclusion
-locio --max-size 5MB --no-binary --stats
-
-# Export JSON report (writes to LocIO-report.json)
-locio --stats --export json
-
-# Count comments and show code vs comments ratio
-locio --code-vs-comments --stats
-
-# Remove comments from JavaScript and TypeScript files
-locio --rm-comments js,ts --dry-run
-locio --rm-comments js,ts
-
-# Include files ignored by .gitignore
-locio --no-gitignore --explain
-
-# Show top 10 largest files
-locio --stats --top-files 10
-
-# Watch mode with statistics
-locio --watch
-```
-
-## Automation exit codes
-
-- `0` — completed successfully
-- `1` — fatal error; no usable scan completed
-- `2` — partial result; one or more targets/files failed
-
----
-
-_"LocIO: Count your code, not your worries."_
+[Website](https://locio.js.org) · [Report a bug](https://github.com/kiron0/locio/issues) · [Changelog](https://github.com/kiron0/locio/blob/main/CHANGELOG.md) · [MIT license](https://github.com/kiron0/locio/blob/main/LICENSE)

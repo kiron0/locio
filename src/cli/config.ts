@@ -217,6 +217,7 @@ function mapConfigToArgs(
     args.duplicates = config.duplicates;
   if (typeof config.workspaces === "boolean")
     args.workspaces = config.workspaces;
+  if (typeof config.dry_run === "boolean") args.dry_run = config.dry_run;
   if (typeof config.explain === "boolean") args.explain = config.explain;
   if (typeof config.no_gitignore === "boolean")
     args.use_gitignore = !config.no_gitignore;

@@ -278,13 +278,13 @@ describe("hardening", () => {
       }
     });
 
-    it("does not let a config file turn on dry_run", () => {
+    it("reads dry_run from a config file", () => {
       createTestFile(
         tempDir,
         ".lociorc.json",
         JSON.stringify({ dry_run: true }),
       );
-      expect(loadConfig(tempDir)?.dry_run).toBeUndefined();
+      expect(loadConfig(tempDir)?.dry_run).toBe(true);
     });
   });
 

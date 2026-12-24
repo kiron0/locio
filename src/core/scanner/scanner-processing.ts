@@ -1,6 +1,9 @@
 import * as path from "path";
 import type { Args } from "../../cli/args.js";
-import { removeCommentsFromFile } from "../../utils/formatting/index.js";
+import {
+  removeCommentsFromFile,
+  toDisplayText,
+} from "../../utils/formatting/index.js";
 import { ErrorCode, LineCounterError } from "../errors.js";
 import type { FilterPatterns } from "../filter/index.js";
 import type { Summary } from "../types.js";
@@ -40,13 +43,15 @@ function reportCommentRemovalSkip(
   const reasons: Record<string, string> = {
     "unsupported-language":
       "comment removal is not supported for this file type",
+    "ambiguous-syntax":
+      "comments could not be told apart from code safely, so the file was left unchanged",
     "not-text": "file is not text",
     "not-utf8": "file is not valid UTF-8",
     symlink: "file is a symbolic link",
     hardlink: "file has multiple hard links",
   };
   console.error(
-    `- Skipped ${path.relative(baseDir, filePath) || path.basename(filePath)}: ${reasons[skipped] ?? skipped}`,
+    `- Skipped ${toDisplayText(path.relative(baseDir, filePath) || path.basename(filePath))}: ${reasons[skipped] ?? skipped}`,
   );
 }
 
@@ -97,7 +102,7 @@ export async function processFileWithErrorHandling(
 
       if (!args.quiet) {
         console.warn(
-          `⚠️  Error processing ${filePath}: ${processingError.message}`,
+          `⚠️  Error processing ${toDisplayText(filePath)}: ${processingError.message}`,
         );
       }
     }
@@ -150,7 +155,9 @@ export async function processFile(
       if (result.success) {
         if (result.commentsFound) {
           if (!args.quiet) {
-            const relativePath = path.relative(baseDir, filePath);
+            const relativePath = toDisplayText(
+              path.relative(baseDir, filePath),
+            );
             const message = args.dry_run
               ? `○ Would remove comments from ${relativePath}`
               : `✓ Removed comments from ${relativePath}`;
@@ -164,7 +171,7 @@ export async function processFile(
         }
       } else {
         if (!args.quiet) {
-          const relativePath = path.relative(baseDir, filePath);
+          const relativePath = toDisplayText(path.relative(baseDir, filePath));
           console.error(`✗ Failed to remove comments from ${relativePath}`);
         }
         errors += 1;
@@ -225,7 +232,7 @@ export async function processFile(
       } else {
         if (!args.quiet) {
           console.error(
-            `Warning: Could not count lines in ${filePath}: ${statsResult.error.message}`,
+            `Warning: Could not count lines in ${toDisplayText(filePath)}: ${statsResult.error.message}`,
           );
         }
         errors += 1;

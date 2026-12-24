@@ -3,4 +3,4 @@ export {
   removeCommentsFromFile,
   type CommentStats,
 } from "./comments.js";
-export { formatSize } from "./strings.js";
+export { formatSize, toDisplayText } from "./strings.js";
