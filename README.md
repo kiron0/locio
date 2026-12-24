@@ -94,6 +94,7 @@ npm install -g locio
 | `max_size`           | `--max-size`    | Skip files over a size, such as `"5MB"` |
 | `stats`              | `--stats`       | Always show the details                 |
 | `export`             | `--export`      | Always save a report, such as `"json"`  |
+| `dry_run`            | `--dry-run`     | Make `--rm-comments` a preview only     |
 | `export_path`        | `--export-path` | Folder for reports, inside the project  |
 
 ## Exit codes
